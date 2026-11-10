@@ -85,7 +85,8 @@ func New(settings *config.GoModGuardSettings) *goanalysis.Linter {
 		WithIssuesReporter(func(*linter.Context) []*goanalysis.Issue {
 			return issues
 		}).
-		WithLoadMode(goanalysis.LoadModeSyntax)
+		WithLoadMode(goanalysis.LoadModeSyntax).
+		WithoutIssuesCache()
 }
 
 // Only used the set YAML struct tags.

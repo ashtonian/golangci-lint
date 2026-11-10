@@ -85,5 +85,6 @@ func New(settings *config.GoModDirectivesSettings) *goanalysis.Linter {
 		WithIssuesReporter(func(*linter.Context) []*goanalysis.Issue {
 			return issues
 		}).
-		WithLoadMode(goanalysis.LoadModeSyntax)
+		WithLoadMode(goanalysis.LoadModeSyntax).
+		WithoutIssuesCache()
 }

@@ -16,7 +16,6 @@ import (
 	"runtime/trace"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/fatih/color"
@@ -26,7 +25,6 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"go.yaml.in/yaml/v3"
-	"golang.org/x/mod/sumdb/dirhash"
 
 	"github.com/golangci/golangci-lint/v2/internal/cache"
 	"github.com/golangci/golangci-lint/v2/pkg/config"
@@ -209,7 +207,7 @@ func (c *runCommand) preRunE(_ *cobra.Command, args []string) error {
 
 	c.contextBuilder = lint.NewContextBuilder(c.cfg, pkgLoader, pkgCache, guard)
 
-	if err = initHashSalt(c.log.Child(logutils.DebugKeyGoModSalt), c.buildInfo.Version, c.cfg); err != nil {
+	if err = initHashSalt(c.buildInfo.Version, c.cfg); err != nil {
 		return fmt.Errorf("failed to init hash salt: %w", err)
 	}
 
@@ -622,7 +620,7 @@ func formatMemory(memBytes uint64) string {
 
 // Related to cache.
 
-func initHashSalt(logger logutils.Log, version string, cfg *config.Config) error {
+func initHashSalt(version string, cfg *config.Config) error {
 	binSalt, err := computeBinarySalt(version)
 	if err != nil {
 		return fmt.Errorf("failed to calculate binary salt: %w", err)
@@ -633,16 +631,18 @@ func initHashSalt(logger logutils.Log, version string, cfg *config.Config) error
 		return fmt.Errorf("failed to calculate config salt: %w", err)
 	}
 
-	goModSalt, err := computeGoModSalt()
+	targetSalt, err := computeTargetSalt(context.Background())
 	if err != nil {
-		// NOTE: missing go.mod must be ignored.
-		logger.Warnf("Failed to calculate go.mod salt: %v", err)
+		return fmt.Errorf("failed to calculate build target salt: %w", err)
 	}
 
 	b := bytes.NewBuffer(binSalt)
 	b.WriteString("golangci-lint-cache/v2")
+	// The Go version used to build golangci-lint defines the behavior of go/types,
+	// and the default language version of packages without a module.
+	b.WriteString(runtime.Version())
 	b.Write(configSalt)
-	b.WriteString(goModSalt)
+	b.Write(targetSalt)
 
 	cache.SetSalt(b)
 
@@ -681,7 +681,10 @@ func computeBinarySalt(version string) ([]byte, error) {
 // computeConfigSalt computes configuration hash.
 // We don't hash all config fields to reduce meaningless cache invalidations.
 // At least, it has a huge impact on tests speed.
-// Fields: `LintersSettings` and `Run.BuildTags`.
+// Fields: `LintersSettings`.
+//
+// The build tags are not part of the salt:
+// their effects on the analysis are the files they include or exclude, which are part of the package hash.
 func computeConfigSalt(cfg *config.Config) ([]byte, error) {
 	lintersSettingsBytes, err := yaml.Marshal(cfg.Linters.Settings)
 	if err != nil {
@@ -690,7 +693,6 @@ func computeConfigSalt(cfg *config.Config) ([]byte, error) {
 
 	configData := bytes.NewBufferString("linters.settings=")
 	configData.Write(lintersSettingsBytes)
-	configData.WriteString("\nbuild-tags=" + strings.Join(cfg.Run.BuildTags, ","))
 
 	h := sha256.New()
 	if _, err := h.Write(configData.Bytes()); err != nil {
@@ -700,26 +702,19 @@ func computeConfigSalt(cfg *config.Config) ([]byte, error) {
 	return h.Sum(nil), nil
 }
 
-func computeGoModSalt() (string, error) {
-	values, err := goenv.Get(context.Background(), goenv.GOMOD)
+// computeTargetSalt computes the hash of the effective build target.
+// The target changes the type sizes and the behavior of some analyzers (asmdecl, framepointer, etc.)
+// even when the files of a package are the same.
+func computeTargetSalt(ctx context.Context) ([]byte, error) {
+	values, err := goenv.Get(ctx, goenv.GOOS, goenv.GOARCH, goenv.CGO_ENABLED)
 	if err != nil {
-		return "", fmt.Errorf("failed to get goenv: %w", err)
+		return nil, fmt.Errorf("failed to get go env: %w", err)
 	}
 
-	goModPath := filepath.Clean(values[goenv.GOMOD])
-
-	data, err := os.ReadFile(goModPath)
-	if err != nil {
-		return "", fmt.Errorf("failed to read go.mod: %w", err)
+	h := sha256.New()
+	for _, k := range []string{goenv.GOOS, goenv.GOARCH, goenv.CGO_ENABLED} {
+		fmt.Fprintf(h, "%s=%q\n", k, values[k])
 	}
 
-	// NOTE: the variable `goModPath` is not used here to ensure getting the same hash, independently of the location, for the same content.
-	sum, err := dirhash.Hash1([]string{"go.mod"}, func(string) (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(data)), nil
-	})
-	if err != nil {
-		return "", fmt.Errorf("failed to compute go.sum: %w", err)
-	}
-
-	return sum, nil
+	return h.Sum(nil), nil
 }

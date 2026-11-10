@@ -154,7 +154,8 @@ func (c *Cache) packageHash(pkg *packages.Package, mode HashMode) (string, error
 }
 
 // computePkgHash computes a package's hash.
-// The hash is based on all Go files that make up the package,
+// The hash is based on the files of the package (with their role),
+// the Go version used to type-check it,
 // as well as the hashes of imported packages.
 func (c *Cache) computePkgHash(pkg *packages.Package) (hashResults, error) {
 	key, err := cache.NewHash("package hash")
@@ -166,17 +167,23 @@ func (c *Cache) computePkgHash(pkg *packages.Package) (hashResults, error) {
 
 	fmt.Fprintf(key, "pkgpath %s\n", pkg.PkgPath)
 
-	for _, f := range slices.Concat(pkg.CompiledGoFiles, pkg.IgnoredFiles) {
-		h, fErr := c.fileHash(f)
-		if fErr != nil {
-			return nil, fmt.Errorf("failed to calculate file %s hash: %w", f, fErr)
-		}
+	if pkg.Module != nil {
+		fmt.Fprintf(key, "goversion %s\n", pkg.Module.GoVersion)
+	}
 
-		if rel, ok := toRelativePath(pkg.Module, f); ok {
-			f = pkg.Module.Path + "/" + rel
-		}
+	// The role of a file must be part of the hash:
+	// build constraints (GOOS, GOARCH, build tags, cgo) can move a file between compiled and ignored
+	// without changing the list of files or their content.
+	if err := c.hashFiles(key, pkg, "compiled", pkg.CompiledGoFiles); err != nil {
+		return nil, err
+	}
 
-		fmt.Fprintf(key, "file %s %x\n", f, h)
+	if err := c.hashFiles(key, pkg, "ignored", pkg.IgnoredFiles); err != nil {
+		return nil, err
+	}
+
+	if err := c.hashFiles(key, pkg, "other", pkg.OtherFiles); err != nil {
+		return nil, err
 	}
 
 	curSum := key.Sum()
@@ -201,6 +208,23 @@ func (c *Cache) computePkgHash(pkg *packages.Package) (hashResults, error) {
 	hashRes[HashModeNeedAllDeps] = hex.EncodeToString(curSum[:])
 
 	return hashRes, nil
+}
+
+func (c *Cache) hashFiles(key *cache.Hash, pkg *packages.Package, role string, files []string) error {
+	for _, f := range files {
+		h, err := c.fileHash(f)
+		if err != nil {
+			return fmt.Errorf("failed to calculate file %s hash: %w", f, err)
+		}
+
+		if rel, ok := toRelativePath(pkg.Module, f); ok {
+			f = pkg.Module.Path + "/" + rel
+		}
+
+		fmt.Fprintf(key, "%s %q %x\n", role, f, h)
+	}
+
+	return nil
 }
 
 func (c *Cache) computeDepsHash(depMode HashMode, imps []*packages.Package, key *cache.Hash) error {

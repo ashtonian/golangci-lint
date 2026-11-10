@@ -159,6 +159,8 @@ func TestManager_combineGoAnalysisLinters(t *testing.T) {
 	fooSyntax := goanalysis.NewLinter("foo", "example foo", nil, nil).WithLoadMode(goanalysis.LoadModeSyntax)
 	barSyntax := goanalysis.NewLinter("bar", "example bar", nil, nil).WithLoadMode(goanalysis.LoadModeSyntax)
 
+	bazNoCache := goanalysis.NewLinter("baz", "example baz", nil, nil).WithLoadMode(goanalysis.LoadModeSyntax).WithoutIssuesCache()
+
 	testCases := []struct {
 		desc     string
 		linters  map[string]*linter.Config
@@ -260,6 +262,32 @@ func TestManager_combineGoAnalysisLinters(t *testing.T) {
 
 				return map[string]*linter.Config{
 					"goanalysis_metalinter": mlConfig,
+				}
+			}(),
+		},
+		{
+			desc: "combined, several linters (without issues cache)",
+			linters: map[string]*linter.Config{
+				"foo": {
+					Linter: fooSyntax,
+				},
+				"bar": {
+					Linter: barSyntax,
+				},
+				"baz": {
+					Linter: bazNoCache,
+				},
+			},
+			expected: func() map[string]*linter.Config {
+				mlConfig := &linter.Config{
+					Linter: goanalysis.NewMetaLinter([]*goanalysis.Linter{barSyntax, fooSyntax}),
+				}
+
+				return map[string]*linter.Config{
+					"goanalysis_metalinter": mlConfig,
+					"baz": {
+						Linter: bazNoCache,
+					},
 				}
 			}(),
 		},

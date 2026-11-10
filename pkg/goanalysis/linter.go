@@ -44,6 +44,7 @@ type Linter struct {
 	contextSetter           func(*linter.Context)
 	loadMode                LoadMode
 	needUseOriginalPackages bool
+	noIssuesCache           bool
 }
 
 func NewLinter(name, desc string, analyzers []*analysis.Analyzer, cfg map[string]map[string]any) *Linter {
@@ -120,6 +121,19 @@ func (lnt *Linter) WithIssuesReporter(r func(*linter.Context) []*Issue) *Linter 
 func (lnt *Linter) WithContextSetter(cs func(*linter.Context)) *Linter {
 	lnt.contextSetter = cs
 	return lnt
+}
+
+// WithoutIssuesCache must be used by linters that read files outside the analyzed packages (e.g. go.mod).
+// The cache keys are based on the files of the packages,
+// so the cached issues of such linters would not be invalidated when the files they read change.
+func (lnt *Linter) WithoutIssuesCache() *Linter {
+	lnt.noIssuesCache = true
+	return lnt
+}
+
+// UsesIssuesCache reports whether the issues of the linter can be cached.
+func (lnt *Linter) UsesIssuesCache() bool {
+	return !lnt.noIssuesCache
 }
 
 func (lnt *Linter) Name() string {

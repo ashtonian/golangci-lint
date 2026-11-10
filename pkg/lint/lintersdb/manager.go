@@ -220,6 +220,11 @@ func (m *Manager) combineGoAnalysisLinters(linters map[string]*linter.Config) {
 			continue
 		}
 
+		if !lnt.UsesIssuesCache() {
+			// The metalinter caches the issues of all its linters together.
+			continue
+		}
+
 		mlConfig.LoadMode |= lc.LoadMode
 
 		if lc.IsSlowLinter() {

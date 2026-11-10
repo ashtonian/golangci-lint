@@ -138,7 +138,7 @@ func (lp *loadingPackage) loadFromSource(loadMode LoadMode) error {
 		return nil
 	}
 
-	if loadMode == LoadModeSyntax {
+	if loadMode < LoadModeTypesInfo {
 		return nil
 	}
 

@@ -17,7 +17,6 @@ const envDebug = "GL_DEBUG"
 
 const (
 	DebugKeyBinSalt        = "bin_salt"      // Forces the usage of constant as salt (only for maintainers).
-	DebugKeyGoModSalt      = "gomod_salt"    // Display logs related to the salt computation from the go.mod file.
 	DebugKeyConfigReader   = "config_reader" // Display logs related to configuration loading.
 	DebugKeyEmpty          = ""
 	DebugKeyEnabledLinters = "enabled_linters" // Display logs related to the enabled linters inside the [lintersdb.Manager].

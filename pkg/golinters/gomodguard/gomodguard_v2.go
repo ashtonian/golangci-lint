@@ -102,5 +102,6 @@ func NewV2(settings *config.GoModGuardv2Settings) *goanalysis.Linter {
 		WithIssuesReporter(func(*linter.Context) []*goanalysis.Issue {
 			return issues
 		}).
-		WithLoadMode(goanalysis.LoadModeSyntax)
+		WithLoadMode(goanalysis.LoadModeSyntax).
+		WithoutIssuesCache()
 }

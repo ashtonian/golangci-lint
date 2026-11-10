@@ -61,6 +61,11 @@ func (MetaLinter) getName() string {
 	return "metalinter"
 }
 
+// UsesIssuesCache is always true: linters without issues cache are not merged into the metalinter.
+func (MetaLinter) UsesIssuesCache() bool {
+	return true
+}
+
 func (MetaLinter) useOriginalPackages() bool {
 	return false // `unused` can't be run by this metalinter
 }
