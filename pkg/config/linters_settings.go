@@ -3,7 +3,6 @@ package config
 import (
 	"errors"
 	"fmt"
-	"runtime"
 )
 
 var defaultLintersSettings = LintersSettings{
@@ -86,9 +85,6 @@ var defaultLintersSettings = LintersSettings{
 	Godot: GodotSettings{
 		Scope:  "declarations",
 		Period: true,
-	},
-	Gosec: GoSecSettings{
-		Concurrency: runtime.GOMAXPROCS(0),
 	},
 	Gosmopolitan: GosmopolitanSettings{
 		AllowTimeLocal:  false,

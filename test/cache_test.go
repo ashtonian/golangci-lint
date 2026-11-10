@@ -113,6 +113,28 @@ func TestCache_goModComment(t *testing.T) {
 		ExpectOutputNotContains(`No cached facts for package \"dep\"`)
 }
 
+// Runs with a different GOMAXPROCS share the cache.
+func TestCache_GOMAXPROCS(t *testing.T) {
+	binPath := testshared.InstallGolangciLint(t)
+
+	setupModule(t, map[string]string{
+		"go.mod": "module example.com/m\n\ngo 1.25\n",
+		"p/p.go": "package p\n\nimport \"fmt\"\n\nfunc F() { fmt.Printf(\"%d\", \"a\") }\n",
+	})
+
+	cacheDir := t.TempDir()
+
+	run := func(gomaxprocs string) *testshared.RunnerResult {
+		return runWithCache(t, binPath, cacheDir, []string{debugCache, "GOMAXPROCS=" + gomaxprocs}, "--enable=govet").
+			ExpectExitCode(exitcodes.IssuesFound).
+			ExpectOutputContains("fmt.Printf format %d has arg \"a\" of wrong type string")
+	}
+
+	run("1").ExpectOutputContains("analyzing 1/1 packages")
+
+	run("2").ExpectOutputContains("analyzing 0/1 packages")
+}
+
 // The issues of the linters reading go.mod are never cached,
 // the issues of the other linters stay cached.
 func TestCache_goModDirectives(t *testing.T) {

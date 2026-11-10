@@ -5,6 +5,7 @@ import (
 	"go/token"
 	"io"
 	"log"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -30,12 +31,20 @@ func New(settings *config.GoSecSettings) *goanalysis.Linter {
 
 	conf := gosec.NewConfig()
 
+	// The default depends on the host, so it is not a configuration default:
+	// the linter settings are part of the cache key.
+	concurrency := runtime.GOMAXPROCS(0)
+
 	var ruleFilters []rules.RuleFilter
 	var analyzerFilters []analyzers.AnalyzerFilter
 	if settings != nil {
 		ruleFilters = createRuleFilters(settings.Includes, settings.Excludes)
 		analyzerFilters = createAnalyzerFilters(settings.Includes, settings.Excludes)
 		conf = toGosecConfig(settings)
+
+		if settings.Concurrency > 0 {
+			concurrency = settings.Concurrency
+		}
 	}
 
 	logger := log.New(io.Discard, "", 0)
@@ -54,7 +63,7 @@ func New(settings *config.GoSecSettings) *goanalysis.Linter {
 		WithContextSetter(func(lintCtx *linter.Context) {
 			analyzer.Run = func(pass *analysis.Pass) (any, error) {
 				// The `gosecAnalyzer` is here because of concurrency issue.
-				gosecAnalyzer := gosec.NewAnalyzer(conf, true, false, false, settings.Concurrency, logger)
+				gosecAnalyzer := gosec.NewAnalyzer(conf, true, false, false, concurrency, logger)
 
 				gosecAnalyzer.LoadRules(ruleDefinitions.RulesInfo())
 				gosecAnalyzer.LoadAnalyzers(analyzerDefinitions.AnalyzersInfo())
