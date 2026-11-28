@@ -631,9 +631,9 @@ func initHashSalt(version string, cfg *config.Config) error {
 		return fmt.Errorf("failed to calculate config salt: %w", err)
 	}
 
-	targetSalt, err := computeTargetSalt(context.Background())
+	goEnvSalt, err := computeGoEnvSalt()
 	if err != nil {
-		return fmt.Errorf("failed to calculate build target salt: %w", err)
+		return fmt.Errorf("failed to calculate Go env salt: %w", err)
 	}
 
 	b := bytes.NewBuffer(binSalt)
@@ -642,7 +642,7 @@ func initHashSalt(version string, cfg *config.Config) error {
 	// and the default language version of packages without a module.
 	b.WriteString(runtime.Version())
 	b.Write(configSalt)
-	b.Write(targetSalt)
+	b.Write(goEnvSalt)
 
 	cache.SetSalt(b)
 
@@ -702,18 +702,19 @@ func computeConfigSalt(cfg *config.Config) ([]byte, error) {
 	return h.Sum(nil), nil
 }
 
-// computeTargetSalt computes the hash of the effective build target.
+// computeGoEnvSalt computes the hash of the effective build target.
 // The target changes the type sizes and the behavior of some analyzers (asmdecl, framepointer, etc.)
 // even when the files of a package are the same.
-func computeTargetSalt(ctx context.Context) ([]byte, error) {
-	values, err := goenv.Get(ctx, goenv.GOOS, goenv.GOARCH, goenv.CGO_ENABLED)
+func computeGoEnvSalt() ([]byte, error) {
+	values, err := goenv.Get(context.Background(), goenv.GOOS, goenv.GOARCH, goenv.CGO_ENABLED)
 	if err != nil {
-		return nil, fmt.Errorf("failed to get go env: %w", err)
+		return nil, fmt.Errorf("failed to get goenv: %w", err)
 	}
 
 	h := sha256.New()
+
 	for _, k := range []string{goenv.GOOS, goenv.GOARCH, goenv.CGO_ENABLED} {
-		fmt.Fprintf(h, "%s=%q\n", k, values[k])
+		_, _ = fmt.Fprintf(h, "%s=%q\n", k, values[k])
 	}
 
 	return h.Sum(nil), nil
