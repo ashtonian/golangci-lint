@@ -541,6 +541,12 @@ linters:
       # Switch statement requires default case even if exhaustive.
       # Default: false
       default-case-required: true
+      # Only consider enumerated constants declared using iota.
+      # Default: false
+      only-iota-constants: true
+      # Disregard enumerated constants that are declared using bitwise operators (& | ^ &^ << >>) in their values.
+      # Default: false
+      disregard-constants-bitwise: true
 
     exhaustruct:
       # List of regular expressions to match type names that should be processed.
@@ -1678,6 +1684,7 @@ linters:
         - G122 # Filesystem TOCTOU race risk in filepath.Walk/WalkDir callbacks
         - G123 # TLS resumption may bypass VerifyPeerCertificate when VerifyConnection is unset
         - G124 # Insecure HTTP cookie configuration missing Secure, HttpOnly, or SameSite attributes
+        - G125 # Detect unescaped elements in url.JoinPath calls
         - G201 # SQL query construction using format string
         - G202 # SQL query construction using string concatenation
         - G203 # Use of unescaped data in HTML templates
@@ -1744,6 +1751,7 @@ linters:
         - G122 # Filesystem TOCTOU race risk in filepath.Walk/WalkDir callbacks
         - G123 # TLS resumption may bypass VerifyPeerCertificate when VerifyConnection is unset
         - G124 # Insecure HTTP cookie configuration missing Secure, HttpOnly, or SameSite attributes
+        - G125 # Detect unescaped elements in url.JoinPath calls
         - G201 # SQL query construction using format string
         - G202 # SQL query construction using string concatenation
         - G203 # Use of unescaped data in HTML templates

@@ -24,7 +24,7 @@ func Test_computeConfigSalt_buildTags(t *testing.T) {
 	assert.Equal(t, saltA, saltB)
 }
 
-func Test_computeTargetSalt(t *testing.T) {
+func Test_computeGoEnvSalt(t *testing.T) {
 	base := map[string]string{"GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0"}
 
 	salt := func(t *testing.T, env map[string]string) []byte {
@@ -34,7 +34,7 @@ func Test_computeTargetSalt(t *testing.T) {
 			t.Setenv(k, v)
 		}
 
-		s, err := computeTargetSalt(t.Context())
+		s, err := computeGoEnvSalt()
 		require.NoError(t, err)
 
 		return s

@@ -121,8 +121,8 @@ func (c *Cache) pkgActionID(pkg *packages.Package, mode HashMode) (cache.ActionI
 		return cache.ActionID{}, fmt.Errorf("failed to make a hash: %w", err)
 	}
 
-	fmt.Fprintf(key, "pkgpath %s\n", pkg.PkgPath)
-	fmt.Fprintf(key, "pkghash %s\n", hash)
+	_, _ = fmt.Fprintf(key, "pkgpath %s\n", pkg.PkgPath)
+	_, _ = fmt.Fprintf(key, "pkghash %s\n", hash)
 
 	return key.Sum(), nil
 }
@@ -165,24 +165,25 @@ func (c *Cache) computePkgHash(pkg *packages.Package) (hashResults, error) {
 
 	hashRes := hashResults{}
 
-	fmt.Fprintf(key, "pkgpath %s\n", pkg.PkgPath)
+	_, _ = fmt.Fprintf(key, "pkgpath %s\n", pkg.PkgPath)
 
 	if pkg.Module != nil {
-		fmt.Fprintf(key, "goversion %s\n", pkg.Module.GoVersion)
+		_, _ = fmt.Fprintf(key, "goversion %s\n", pkg.Module.GoVersion)
 	}
 
-	// The role of a file must be part of the hash:
-	// build constraints (GOOS, GOARCH, build tags, cgo) can move a file between compiled and ignored
-	// without changing the list of files or their content.
-	if err := c.hashFiles(key, pkg, "compiled", pkg.CompiledGoFiles); err != nil {
+	err = c.computeFilesHash("CompiledGoFiles", pkg.CompiledGoFiles, pkg, key)
+	if err != nil {
 		return nil, err
 	}
 
-	if err := c.hashFiles(key, pkg, "ignored", pkg.IgnoredFiles); err != nil {
+	err = c.computeFilesHash("IgnoredFiles", pkg.IgnoredFiles, pkg, key)
+	if err != nil {
 		return nil, err
 	}
 
-	if err := c.hashFiles(key, pkg, "other", pkg.OtherFiles); err != nil {
+	// Non-Go files (assembly, cgo sources) are read by analyzers such as asmdecl.
+	err = c.computeFilesHash("OtherFiles", pkg.OtherFiles, pkg, key)
+	if err != nil {
 		return nil, err
 	}
 
@@ -210,7 +211,7 @@ func (c *Cache) computePkgHash(pkg *packages.Package) (hashResults, error) {
 	return hashRes, nil
 }
 
-func (c *Cache) hashFiles(key *cache.Hash, pkg *packages.Package, role string, files []string) error {
+func (c *Cache) computeFilesHash(src string, files []string, pkg *packages.Package, key *cache.Hash) error {
 	for _, f := range files {
 		h, err := c.fileHash(f)
 		if err != nil {
@@ -221,7 +222,7 @@ func (c *Cache) hashFiles(key *cache.Hash, pkg *packages.Package, role string, f
 			f = pkg.Module.Path + "/" + rel
 		}
 
-		fmt.Fprintf(key, "%s %q %x\n", role, f, h)
+		_, _ = fmt.Fprintf(key, "%s=%s %x\n", src, f, h)
 	}
 
 	return nil
@@ -238,7 +239,7 @@ func (c *Cache) computeDepsHash(depMode HashMode, imps []*packages.Package, key 
 			return fmt.Errorf("failed to calculate hash for dependency %s with mode %d: %w", dep.Name, depMode, err)
 		}
 
-		fmt.Fprintf(key, "import %s %s\n", dep.PkgPath, depHash)
+		_, _ = fmt.Fprintf(key, "import %s %s\n", dep.PkgPath, depHash)
 	}
 
 	return nil
