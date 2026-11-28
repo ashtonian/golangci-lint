@@ -28,7 +28,7 @@ func (ml MetaLinter) Run(_ context.Context, lintCtx *linter.Context) ([]*result.
 		}
 	}
 
-	return runAnalyzers(ml, lintCtx)
+	return runAnalyzers(ml, lintCtx, "")
 }
 
 func (MetaLinter) Name() string {
@@ -49,35 +49,19 @@ func (ml MetaLinter) getLoadMode() LoadMode {
 	return loadMode
 }
 
-func (ml MetaLinter) getAnalyzers() []*analysis.Analyzer {
-	var allAnalyzers []*analysis.Analyzer
-	for _, l := range ml.linters {
-		allAnalyzers = append(allAnalyzers, l.analyzers...)
-	}
-	return allAnalyzers
-}
+func (ml MetaLinter) getLinters() []*Linter { return ml.linters }
 
 func (MetaLinter) getName() string {
 	return "metalinter"
 }
 
-// UsesIssuesCache is always true: linters without issues cache are not merged into the metalinter.
+// UsesIssuesCache reports whether the combined runner supports cached diagnostics.
 func (MetaLinter) UsesIssuesCache() bool {
 	return true
 }
 
 func (MetaLinter) useOriginalPackages() bool {
 	return false // `unused` can't be run by this metalinter
-}
-
-func (ml MetaLinter) reportIssues(lintCtx *linter.Context) []*Issue {
-	var ret []*Issue
-	for _, lnt := range ml.linters {
-		if lnt.issuesReporter != nil {
-			ret = append(ret, lnt.issuesReporter(lintCtx)...)
-		}
-	}
-	return ret
 }
 
 func (ml MetaLinter) getLinterNameForDiagnostic(diag *Diagnostic) string {

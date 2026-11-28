@@ -2,7 +2,6 @@ package goanalysis
 
 import (
 	"errors"
-	"fmt"
 	"io"
 
 	"golang.org/x/tools/go/analysis"
@@ -126,13 +125,13 @@ func (act *action) persistFactsToCache() error {
 		factsCacheDebugf("Caching %d facts for package %q and analyzer %s", len(facts), act.Package.Name, act.Analyzer.Name)
 	}
 
-	return act.runner.pkgCache.Put(act.Package, cache.HashModeNeedAllDeps, factCacheKey(analyzer), facts)
+	return act.runner.pkgCache.Put(act.Package, cache.HashModeNeedAllDeps, act.runner.factKeys[analyzer], facts)
 }
 
 func (act *action) loadPersistedFacts() bool {
 	var facts []Fact
 
-	err := act.runner.pkgCache.Get(act.Package, cache.HashModeNeedAllDeps, factCacheKey(act.Analyzer), &facts)
+	err := act.runner.pkgCache.Get(act.Package, cache.HashModeNeedAllDeps, act.runner.factKeys[act.Analyzer], &facts)
 	if err != nil {
 		if !errors.Is(err, cache.ErrMissing) && !errors.Is(err, io.EOF) {
 			act.runner.log.Warnf("Failed to get persisted facts: %s", err)
@@ -175,8 +174,4 @@ func (act *action) loadPersistedFacts() bool {
 	}
 
 	return true
-}
-
-func factCacheKey(a *analysis.Analyzer) string {
-	return fmt.Sprintf("%s/facts", a.Name)
 }

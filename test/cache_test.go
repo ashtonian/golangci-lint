@@ -1,6 +1,7 @@
 package test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -119,24 +120,24 @@ func TestCache_GOMAXPROCS(t *testing.T) {
 
 	setupModule(t, map[string]string{
 		"go.mod": "module example.com/m\n\ngo 1.25\n",
-		"p/p.go": "package p\n\nimport \"fmt\"\n\nfunc F() { fmt.Printf(\"%d\", \"a\") }\n",
+		"p/p.go": "package p\n\nimport (\"fmt\"; \"math/rand\")\n\nfunc F() { fmt.Printf(\"%d\", \"a\") }\nfunc R() int { return rand.Int() }\n",
 	})
 
 	cacheDir := t.TempDir()
 
 	run := func(gomaxprocs string) *testshared.RunnerResult {
-		return runWithCache(t, binPath, cacheDir, []string{debugCache, "GOMAXPROCS=" + gomaxprocs}, "--enable=govet").
+		return runWithCache(t, binPath, cacheDir, []string{debugCache, "GOMAXPROCS=" + gomaxprocs}, "--enable=govet,gosec").
 			ExpectExitCode(exitcodes.IssuesFound).
-			ExpectOutputContains("fmt.Printf format %d has arg \"a\" of wrong type string")
+			ExpectOutputContains("fmt.Printf format %d has arg \"a\" of wrong type string", "G404")
 	}
 
 	run("1").ExpectOutputContains("analyzing 1/1 packages")
 
-	run("2").ExpectOutputContains("analyzing 0/1 packages")
+	run("2").ExpectOutputRegexp("gosec: Loaded .*analyzing 0/1 packages").
+		ExpectOutputRegexp("govet: Loaded .*analyzing 0/1 packages")
 }
 
-// The issues of the linters reading go.mod are never cached,
-// the issues of the other linters stay cached.
+// Editing a module directive invalidates module diagnostics independently of govet.
 func TestCache_goModDirectives(t *testing.T) {
 	binPath := testshared.InstallGolangciLint(t)
 
@@ -241,6 +242,25 @@ linters:
 			require.NoError(t, os.WriteFile(goMod, []byte(goModWithVersion("v0.1.0")), 0o600))
 
 			run().ExpectExitCode(exitcodes.IssuesFound).ExpectOutputContains("too old")
+
+			t.Run("workspace", func(t *testing.T) {
+				workspace := setupModule(t, map[string]string{
+					"go.work":        "go 1.25\nuse (\n ./a\n ./b\n)\n",
+					"a/go.mod":       "module example.com/a\ngo 1.25\nrequire example.com/blocked v0.1.0\nreplace example.com/blocked => ../blocked\n",
+					"b/go.mod":       "module example.com/b\ngo 1.25\nrequire example.com/blocked v1.2.0\nreplace example.com/blocked => ../blocked\n",
+					"a/p.go":         "package a\nimport _ \"example.com/blocked\"\n",
+					"b/p.go":         "package b\nimport _ \"example.com/blocked\"\n",
+					"blocked/go.mod": "module example.com/blocked\ngo 1.25\n",
+					"blocked/p.go":   "package blocked\n",
+				})
+				workspaceCache := t.TempDir()
+				for range 2 {
+					testshared.NewRunnerBuilder(t).WithBinPath(binPath).WithConfig(test.config).
+						WithEnviron("GOWORK="+filepath.Join(workspace, "go.work"), "GOLANGCI_LINT_CACHE="+workspaceCache).
+						WithArgs("--default=none", "--enable="+test.linter, "./a", "./b").Runner().Run().
+						ExpectExitCode(exitcodes.IssuesFound).ExpectOutputContains("a/p.go:2:", "too old").ExpectOutputNotContains("b/p.go:2:")
+				}
+			})
 		})
 	}
 }
@@ -285,4 +305,89 @@ func appendFile(t *testing.T, path, content string) {
 	require.NoError(t, err)
 
 	require.NoError(t, f.Close())
+}
+
+func TestCache_workspaceManifests(t *testing.T) {
+	bin := testshared.InstallGolangciLint(t)
+	dir := setupModule(t, map[string]string{
+		"go.work":  "go 1.25\nuse (\n ./a\n ./b\n)\n",
+		"a/go.mod": "module example.com/a\ngo 1.25\nreplace example.com/adep => ../other\n",
+		"a/p.go":   "package a\n",
+		"b/go.mod": "module example.com/b\ngo 1.25\nreplace example.com/bdep => ../other\n",
+		"b/p.go":   "package b\n",
+	})
+	cacheDir := t.TempDir()
+	run := func() *testshared.RunnerResult {
+		return runWithCache(t, bin, cacheDir, []string{"GOWORK=" + filepath.Join(dir, "go.work"), debugCache},
+			"--enable=gomoddirectives", "./a/...", "./b/...").ExpectExitCode(exitcodes.IssuesFound)
+	}
+	const a = "a/go.mod:3:1: local replacement are not allowed: example.com/adep"
+	const b = "b/go.mod:3:1: local replacement are not allowed: example.com/bdep"
+	run().ExpectOutputContains(a, b)
+	run().ExpectOutputContains(a, b, "analyzing 0/1 packages")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a", "go.mod"), []byte("module example.com/a\ngo 1.25\n"), 0o600))
+	run().ExpectOutputContains(b).ExpectOutputNotContains(a)
+}
+
+func TestCache_linterSettings(t *testing.T) {
+	bin := testshared.InstallGolangciLint(t)
+	setupModule(t, map[string]string{
+		"go.mod": "module example.com/m\ngo 1.25\n",
+		"p.go":   "package p\nimport \"fmt\"\nfunc f() error {return nil}\nfunc F(){\n _ = f()\n fmt.Printf(\"%d\", \"a\")\n _ = f(); fmt.Printf(\"%d\", \"b\") }\n",
+	})
+	cacheDir := t.TempDir()
+	run := func(checkBlank, verbose bool) *testshared.RunnerResult {
+		cfg := fmt.Sprintf("version: \"2\"\nlinters:\n  default: none\n  enable: [govet,errcheck]\n  settings:\n    errcheck:\n      check-blank: %t\n    goconst:\n      numbers: %t\n", checkBlank, verbose)
+		return testshared.NewRunnerBuilder(t).WithBinPath(bin).WithConfig(cfg).
+			WithEnviron("GOLANGCI_LINT_CACHE="+cacheDir, debugCache).Runner().Run().
+			ExpectExitCode(exitcodes.IssuesFound).ExpectOutputContains("fmt.Printf format %d")
+	}
+	run(false, false).ExpectOutputNotContains("Error return value").ExpectOutputRegexp(`p.go:7:\d+: .*fmt.Printf format`)
+	run(false, true).ExpectOutputRegexp("errcheck: Loaded .*analyzing 0/1 packages")
+	run(true, true).ExpectOutputRegexp("govet: Loaded .*analyzing 0/1 packages").
+		ExpectOutputRegexp("errcheck: Loaded .*analyzing 1/1 packages").ExpectOutputRegexp(`p.go:7:\d+: Error return value`)
+	run(true, true).ExpectOutputRegexp(`p.go:7:\d+: Error return value`)
+	run(false, false).ExpectOutputNotContains("Error return value").ExpectOutputRegexp(`p.go:7:\d+: .*fmt.Printf format`)
+}
+
+func TestCache_assembly(t *testing.T) {
+	bin := testshared.InstallGolangciLint(t)
+	const valid = "TEXT ·F(SB),0,$0-8\n RET\n"
+	dir := setupModule(t, map[string]string{
+		"go.mod":    "module example.com/m\ngo 1.25\n",
+		"p.go":      "package p\nfunc F(x uint64)\n",
+		"p_amd64.s": valid,
+	})
+	cacheDir := t.TempDir()
+	run := func() *testshared.RunnerResult {
+		return runWithCache(t, bin, cacheDir, []string{debugCache, "GOARCH=amd64", "CGO_ENABLED=0"}, "--enable=govet")
+	}
+	run().ExpectExitCode(exitcodes.Success)
+	path := filepath.Join(dir, "p_amd64.s")
+	require.NoError(t, os.WriteFile(path, []byte(strings.Replace(valid, "$0-8", "$0-2", 1)), 0o600))
+	// The CLI filters reports on assembly files after caching raw diagnostics.
+	run().ExpectExitCode(exitcodes.Success).ExpectOutputContains("Saved 1 issues from 1 packages")
+	run().ExpectExitCode(exitcodes.Success).ExpectOutputContains("Loaded 1 issues from cache")
+	require.NoError(t, os.WriteFile(path, []byte(valid), 0o600))
+	run().ExpectExitCode(exitcodes.Success)
+}
+
+func TestCache_packageLocalSyntax(t *testing.T) {
+	bin := testshared.InstallGolangciLint(t)
+	dir := setupModule(t, map[string]string{
+		"go.mod":     "module example.com/m\ngo 1.25\n",
+		"dep/dep.go": "package dep\nconst N = 1\n",
+		"p/p.go":     "package p\nimport \"example.com/m/dep\"\nconst Número = dep.N\n",
+	})
+	cacheDir := t.TempDir()
+	run := func() *testshared.RunnerResult {
+		return runWithCache(t, bin, cacheDir, []string{debugCache}, "--enable=asciicheck,nestif", "./p")
+	}
+	run().ExpectExitCode(exitcodes.IssuesFound).ExpectOutputContains("(asciicheck)")
+	appendFile(t, filepath.Join(dir, "dep", "dep.go"), "// A comment.\n")
+	run().ExpectExitCode(exitcodes.IssuesFound).
+		ExpectOutputRegexp("asciicheck: Loaded 1 .*analyzing 0/1 packages").
+		ExpectOutputRegexp("nestif: Loaded 0 .*analyzing 0/1 packages")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "p", "p.go"), []byte("package p\n"), 0o600))
+	run().ExpectExitCode(exitcodes.Success)
 }

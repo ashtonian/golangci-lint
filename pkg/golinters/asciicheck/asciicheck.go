@@ -9,5 +9,6 @@ import (
 func New() *goanalysis.Linter {
 	return goanalysis.
 		NewLinterFromAnalyzer(asciicheck.NewAnalyzer()).
-		WithLoadMode(goanalysis.LoadModeSyntax)
+		WithLoadMode(goanalysis.LoadModeSyntax).
+		WithPackageLocalInputs()
 }

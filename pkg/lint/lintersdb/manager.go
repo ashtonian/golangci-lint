@@ -220,8 +220,8 @@ func (m *Manager) combineGoAnalysisLinters(linters map[string]*linter.Config) {
 			continue
 		}
 
-		if !lnt.UsesIssuesCache() {
-			// The metalinter caches the issues of all its linters together.
+		if !lnt.CanMerge() {
+			// Some linters handle their own inputs or cache policy.
 			continue
 		}
 

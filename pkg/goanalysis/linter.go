@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"golang.org/x/mod/modfile"
 	"golang.org/x/tools/go/analysis"
 
 	"github.com/golangci/golangci-lint/v2/pkg/lint/linter"
@@ -44,7 +45,11 @@ type Linter struct {
 	contextSetter           func(*linter.Context)
 	loadMode                LoadMode
 	needUseOriginalPackages bool
+	packageLocal            bool
 	noIssuesCache           bool
+	moduleWide              bool
+	prepareModule           func(*modfile.File) error
+	cacheInputs             func() (string, bool)
 }
 
 func NewLinter(name, desc string, analyzers []*analysis.Analyzer, cfg map[string]map[string]any) *Linter {
@@ -55,12 +60,15 @@ func NewLinterFromAnalyzer(analyzer *analysis.Analyzer) *Linter {
 	return NewLinter(analyzer.Name, analyzer.Doc, []*analysis.Analyzer{analyzer}, nil)
 }
 
-func (lnt *Linter) Run(_ context.Context, lintCtx *linter.Context) ([]*result.Issue, error) {
+func (lnt *Linter) Run(ctx context.Context, lintCtx *linter.Context) ([]*result.Issue, error) {
 	if err := lnt.preRun(lintCtx); err != nil {
 		return nil, err
 	}
 
-	return runAnalyzers(lnt, lintCtx)
+	if lnt.prepareModule != nil {
+		return lnt.runModules(ctx, lintCtx)
+	}
+	return runAnalyzers(lnt, lintCtx, "")
 }
 
 func (lnt *Linter) UseOriginalPackages() {
@@ -120,6 +128,19 @@ func (lnt *Linter) WithIssuesReporter(r func(*linter.Context) []*Issue) *Linter 
 
 func (lnt *Linter) WithContextSetter(cs func(*linter.Context)) *Linter {
 	lnt.contextSetter = cs
+	return lnt
+}
+
+// WithPackageLocalInputs allows a syntax-only batch to reuse issues after an
+// imported package changes. The analyzer and its prerequisites must use only this package's syntax and settings.
+func (lnt *Linter) WithPackageLocalInputs() *Linter {
+	lnt.packageLocal = true
+	return lnt
+}
+
+// WithCacheInputs identifies additional inputs or requests analysis when they cannot be fingerprinted.
+func (lnt *Linter) WithCacheInputs(inputs func() (string, bool)) *Linter {
+	lnt.cacheInputs = inputs
 	return lnt
 }
 
@@ -225,8 +246,8 @@ func (lnt *Linter) getLinterNameForDiagnostic(*Diagnostic) string {
 	return lnt.name
 }
 
-func (lnt *Linter) getAnalyzers() []*analysis.Analyzer {
-	return lnt.analyzers
+func (lnt *Linter) getLinters() []*Linter {
+	return []*Linter{lnt}
 }
 
 func (lnt *Linter) useOriginalPackages() bool {

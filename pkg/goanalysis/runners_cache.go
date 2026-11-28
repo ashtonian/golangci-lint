@@ -2,13 +2,10 @@ package goanalysis
 
 import (
 	"runtime"
-	"sort"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/packages"
 
 	"github.com/golangci/golangci-lint/v2/internal/cache"
@@ -17,16 +14,22 @@ import (
 )
 
 func saveIssuesToCache(allPkgs []*packages.Package, pkgsFromCache map[*packages.Package]bool,
-	issues []*result.Issue, lintCtx *linter.Context, analyzers []*analysis.Analyzer,
+	issues linterIssues, lintCtx *linter.Context, key resultKey,
 ) {
 	startedAt := time.Now()
-	perPkgIssues := map[*packages.Package][]*result.Issue{}
-	for _, issue := range issues {
-		perPkgIssues[issue.Pkg] = append(perPkgIssues[issue.Pkg], issue)
+	perPkgIssues := make(map[*packages.Package][]EncodingIssue)
+	add := func(items []*result.Issue, reported bool) {
+		for _, issue := range items {
+			pkg := issue.Pkg
+			if pkg != nil {
+				perPkgIssues[pkg] = append(perPkgIssues[pkg], encodeIssue(issue, reported))
+			}
+		}
 	}
+	add(issues.reported, true)
+	add(issues.diagnostics, false)
 
 	var savedIssuesCount int64
-	lintResKey := getIssuesCacheKey(analyzers)
 
 	workerCount := runtime.GOMAXPROCS(-1)
 	var wg sync.WaitGroup
@@ -36,22 +39,8 @@ func saveIssuesToCache(allPkgs []*packages.Package, pkgsFromCache map[*packages.
 		wg.Go(func() {
 			for pkg := range pkgCh {
 				pkgIssues := perPkgIssues[pkg]
-				encodedIssues := make([]EncodingIssue, 0, len(pkgIssues))
-				for _, issue := range pkgIssues {
-					encodedIssues = append(encodedIssues, EncodingIssue{
-						FromLinter:           issue.FromLinter,
-						Text:                 issue.Text,
-						Severity:             issue.Severity,
-						Pos:                  cache.RelativePosition(pkg.Module, issue.Pos),
-						LineRange:            issue.LineRange,
-						SuggestedFixes:       issue.SuggestedFixes,
-						ExpectNoLint:         issue.ExpectNoLint,
-						ExpectedNoLintLinter: issue.ExpectedNoLintLinter,
-					})
-				}
-
-				atomic.AddInt64(&savedIssuesCount, int64(len(encodedIssues)))
-				if err := lintCtx.PkgCache.Put(pkg, cache.HashModeNeedAllDeps, lintResKey, encodedIssues); err != nil {
+				atomic.AddInt64(&savedIssuesCount, int64(len(pkgIssues)))
+				if err := lintCtx.PkgCache.Put(pkg, key.mode, key.subkey, pkgIssues); err != nil {
 					lintCtx.Log.Infof("Failed to save package %s issues (%d) to cache: %s", pkg, len(pkgIssues), err)
 				} else {
 					issuesCacheDebugf("Saved package %s issues (%d) to cache", pkg, len(pkgIssues))
@@ -70,19 +59,16 @@ func saveIssuesToCache(allPkgs []*packages.Package, pkgsFromCache map[*packages.
 	close(pkgCh)
 	wg.Wait()
 
-	lintCtx.PkgCache.Close()
-
 	issuesCacheDebugf("Saved %d issues from %d packages to cache in %s", savedIssuesCount, len(allPkgs), time.Since(startedAt))
 }
 
-func loadIssuesFromCache(pkgs []*packages.Package, lintCtx *linter.Context,
-	analyzers []*analysis.Analyzer,
-) (issuesFromCache []*result.Issue, pkgsFromCache map[*packages.Package]bool) {
+func loadIssuesFromCache(name string, pkgs []*packages.Package, lintCtx *linter.Context,
+	key resultKey,
+) (issuesFromCache linterIssues, pkgsFromCache map[*packages.Package]bool) {
 	startedAt := time.Now()
 
-	lintResKey := getIssuesCacheKey(analyzers)
 	type cacheRes struct {
-		issues  []*result.Issue
+		issues  linterIssues
 		loadErr error
 	}
 	pkgToCacheRes := make(map[*packages.Package]*cacheRes, len(pkgs))
@@ -98,7 +84,7 @@ func loadIssuesFromCache(pkgs []*packages.Package, lintCtx *linter.Context,
 		wg.Go(func() {
 			for pkg := range pkgCh {
 				var pkgIssues []*EncodingIssue
-				err := lintCtx.PkgCache.Get(pkg, cache.HashModeNeedAllDeps, lintResKey, &pkgIssues)
+				err := lintCtx.PkgCache.Get(pkg, key.mode, key.subkey, &pkgIssues)
 				cacheRes := pkgToCacheRes[pkg]
 				cacheRes.loadErr = err
 				if err != nil {
@@ -108,9 +94,9 @@ func loadIssuesFromCache(pkgs []*packages.Package, lintCtx *linter.Context,
 					continue
 				}
 
-				issues := make([]*result.Issue, 0, len(pkgIssues))
+				var issues linterIssues
 				for _, issue := range pkgIssues {
-					issues = append(issues, &result.Issue{
+					decoded := &result.Issue{
 						FromLinter:           issue.FromLinter,
 						Text:                 issue.Text,
 						Severity:             issue.Severity,
@@ -120,7 +106,12 @@ func loadIssuesFromCache(pkgs []*packages.Package, lintCtx *linter.Context,
 						Pkg:                  pkg,
 						ExpectNoLint:         issue.ExpectNoLint,
 						ExpectedNoLintLinter: issue.ExpectedNoLintLinter,
-					})
+					}
+					if issue.Reported {
+						issues.reported = append(issues.reported, decoded)
+					} else {
+						issues.diagnostics = append(issues.diagnostics, decoded)
+					}
 				}
 				cacheRes.issues = issues
 			}
@@ -135,31 +126,38 @@ func loadIssuesFromCache(pkgs []*packages.Package, lintCtx *linter.Context,
 
 	loadedIssuesCount := 0
 	pkgsFromCache = map[*packages.Package]bool{}
-	for pkg, cacheRes := range pkgToCacheRes {
+	for _, pkg := range pkgs {
+		cacheRes := pkgToCacheRes[pkg]
+		if pkg.IllTyped || len(pkg.Errors) != 0 {
+			issuesCacheDebugf("Skipping cached issues for ill-typed package %s", pkg)
+			continue
+		}
 		if cacheRes.loadErr == nil {
-			loadedIssuesCount += len(cacheRes.issues)
+			count := len(cacheRes.issues.reported) + len(cacheRes.issues.diagnostics)
+			loadedIssuesCount += count
 			pkgsFromCache[pkg] = true
-			issuesFromCache = append(issuesFromCache, cacheRes.issues...)
-			issuesCacheDebugf("Loaded package %s issues (%d) from cache", pkg, len(cacheRes.issues))
+			issuesFromCache.reported = append(issuesFromCache.reported, cacheRes.issues.reported...)
+			issuesFromCache.diagnostics = append(issuesFromCache.diagnostics, cacheRes.issues.diagnostics...)
+			issuesCacheDebugf("Loaded package %s issues (%d) from cache", pkg, count)
 		} else {
 			issuesCacheDebugf("Didn't load package %s issues from cache: %s", pkg, cacheRes.loadErr)
 		}
 	}
-	issuesCacheDebugf("Loaded %d issues from cache in %s, analyzing %d/%d packages",
+	issuesCacheDebugf("%s: Loaded %d issues from cache in %s, analyzing %d/%d packages", name,
 		loadedIssuesCount, time.Since(startedAt), len(pkgs)-len(pkgsFromCache), len(pkgs))
 	return issuesFromCache, pkgsFromCache
 }
 
-func getIssuesCacheKey(analyzers []*analysis.Analyzer) string {
-	return "lint/result:" + analyzersHashID(analyzers)
-}
-
-func analyzersHashID(analyzers []*analysis.Analyzer) string {
-	names := make([]string, 0, len(analyzers))
-	for _, a := range analyzers {
-		names = append(names, a.Name)
+func encodeIssue(issue *result.Issue, reported bool) EncodingIssue {
+	return EncodingIssue{
+		Reported:             reported,
+		FromLinter:           issue.FromLinter,
+		Text:                 issue.Text,
+		Severity:             issue.Severity,
+		Pos:                  cache.RelativePosition(issue.Pkg.Module, issue.Pos),
+		LineRange:            issue.LineRange,
+		SuggestedFixes:       issue.SuggestedFixes,
+		ExpectNoLint:         issue.ExpectNoLint,
+		ExpectedNoLintLinter: issue.ExpectedNoLintLinter,
 	}
-
-	sort.Strings(names)
-	return strings.Join(names, ",")
 }

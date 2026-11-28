@@ -21,6 +21,7 @@ func NewIssue(issue *result.Issue, pass *analysis.Pass) *Issue {
 }
 
 type EncodingIssue struct {
+	Reported             bool
 	FromLinter           string
 	Text                 string
 	Severity             string

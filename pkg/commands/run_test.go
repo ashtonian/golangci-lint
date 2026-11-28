@@ -6,23 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"github.com/golangci/golangci-lint/v2/pkg/config"
 )
-
-func Test_computeConfigSalt_buildTags(t *testing.T) {
-	cfg := config.NewDefault()
-
-	saltA, err := computeConfigSalt(cfg)
-	require.NoError(t, err)
-
-	cfg.Run.BuildTags = []string{"foo", "bar"}
-
-	saltB, err := computeConfigSalt(cfg)
-	require.NoError(t, err)
-
-	assert.Equal(t, saltA, saltB)
-}
 
 func Test_computeGoEnvSalt(t *testing.T) {
 	base := map[string]string{"GOOS": "linux", "GOARCH": "amd64", "CGO_ENABLED": "0"}

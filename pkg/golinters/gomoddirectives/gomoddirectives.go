@@ -2,9 +2,9 @@ package gomoddirectives
 
 import (
 	"regexp"
-	"sync"
 
 	"github.com/ldez/gomoddirectives"
+	"golang.org/x/mod/modfile"
 	"golang.org/x/tools/go/analysis"
 
 	"github.com/golangci/golangci-lint/v2/pkg/config"
@@ -18,7 +18,6 @@ const linterName = "gomoddirectives"
 
 func New(settings *config.GoModDirectivesSettings) *goanalysis.Linter {
 	var issues []*goanalysis.Issue
-	var once sync.Once
 
 	var opts gomoddirectives.Options
 	if settings != nil {
@@ -60,31 +59,23 @@ func New(settings *config.GoModDirectivesSettings) *goanalysis.Linter {
 
 	return goanalysis.
 		NewLinterFromAnalyzer(analyzer).
-		WithContextSetter(func(lintCtx *linter.Context) {
+		WithModuleFile(true, func(file *modfile.File) error {
+			issues = nil
 			analyzer.Run = func(pass *analysis.Pass) (any, error) {
-				once.Do(func() {
-					results, err := gomoddirectives.AnalyzePass(pass, opts)
-					if err != nil {
-						lintCtx.Log.Warnf("running %s failed: %s: "+
-							"if you are not using go modules it is suggested to disable this linter", linterName, err)
-						return
-					}
-
-					for _, p := range results {
-						issues = append(issues, goanalysis.NewIssue(&result.Issue{
-							FromLinter: linterName,
-							Pos:        p.Start,
-							Text:       p.Reason,
-						}, pass))
-					}
-				})
+				for _, p := range gomoddirectives.AnalyzeFile(file, opts) {
+					issues = append(issues, goanalysis.NewIssue(&result.Issue{
+						FromLinter: linterName,
+						Pos:        p.Start,
+						Text:       p.Reason,
+					}, pass))
+				}
 
 				return nil, nil
 			}
+			return nil
 		}).
 		WithIssuesReporter(func(*linter.Context) []*goanalysis.Issue {
 			return issues
 		}).
-		WithLoadMode(goanalysis.LoadModeSyntax).
-		WithoutIssuesCache()
+		WithLoadMode(goanalysis.LoadModeSyntax)
 }

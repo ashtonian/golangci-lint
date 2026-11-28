@@ -24,7 +24,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"go.yaml.in/yaml/v3"
 
 	"github.com/golangci/golangci-lint/v2/internal/cache"
 	"github.com/golangci/golangci-lint/v2/pkg/config"
@@ -207,7 +206,7 @@ func (c *runCommand) preRunE(_ *cobra.Command, args []string) error {
 
 	c.contextBuilder = lint.NewContextBuilder(c.cfg, pkgLoader, pkgCache, guard)
 
-	if err = initHashSalt(c.buildInfo.Version, c.cfg); err != nil {
+	if err = initHashSalt(c.buildInfo.Version, c.cfg.Run.Go); err != nil {
 		return fmt.Errorf("failed to init hash salt: %w", err)
 	}
 
@@ -374,6 +373,8 @@ func (c *runCommand) runAnalysis(ctx context.Context) ([]*result.Issue, error) {
 	if err != nil {
 		return nil, fmt.Errorf("context loading failed: %w", err)
 	}
+
+	defer lintCtx.PkgCache.Close()
 
 	runner, err := lint.NewRunner(c.log.Child(logutils.DebugKeyRunner), c.cfg,
 		c.goenv, c.lineCache, c.fileCache, c.dbManager, lintCtx)
@@ -620,15 +621,10 @@ func formatMemory(memBytes uint64) string {
 
 // Related to cache.
 
-func initHashSalt(version string, cfg *config.Config) error {
+func initHashSalt(version, goVersion string) error {
 	binSalt, err := computeBinarySalt(version)
 	if err != nil {
 		return fmt.Errorf("failed to calculate binary salt: %w", err)
-	}
-
-	configSalt, err := computeConfigSalt(cfg)
-	if err != nil {
-		return fmt.Errorf("failed to calculate config salt: %w", err)
 	}
 
 	goEnvSalt, err := computeGoEnvSalt()
@@ -637,11 +633,11 @@ func initHashSalt(version string, cfg *config.Config) error {
 	}
 
 	b := bytes.NewBuffer(binSalt)
-	b.WriteString("golangci-lint-cache/v2")
+	b.WriteString("golangci-lint-cache/v3")
 	// The Go version used to build golangci-lint defines the behavior of go/types,
 	// and the default language version of packages without a module.
 	b.WriteString(runtime.Version())
-	b.Write(configSalt)
+	b.WriteString(goVersion)
 	b.Write(goEnvSalt)
 
 	cache.SetSalt(b)
@@ -672,30 +668,6 @@ func computeBinarySalt(version string) ([]byte, error) {
 
 	h := sha256.New()
 	if _, err := io.Copy(h, f); err != nil {
-		return nil, err
-	}
-
-	return h.Sum(nil), nil
-}
-
-// computeConfigSalt computes configuration hash.
-// We don't hash all config fields to reduce meaningless cache invalidations.
-// At least, it has a huge impact on tests speed.
-// Fields: `LintersSettings`.
-//
-// The build tags are not part of the salt:
-// their effects on the analysis are the files they include or exclude, which are part of the package hash.
-func computeConfigSalt(cfg *config.Config) ([]byte, error) {
-	lintersSettingsBytes, err := yaml.Marshal(cfg.Linters.Settings)
-	if err != nil {
-		return nil, fmt.Errorf("failed to JSON marshal config linter settings: %w", err)
-	}
-
-	configData := bytes.NewBufferString("linters.settings=")
-	configData.Write(lintersSettingsBytes)
-
-	h := sha256.New()
-	if _, err := h.Write(configData.Bytes()); err != nil {
 		return nil, err
 	}
 

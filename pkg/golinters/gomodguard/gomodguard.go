@@ -4,6 +4,7 @@ import (
 	"sync"
 
 	"github.com/ryancurrah/gomodguard"
+	"golang.org/x/mod/modfile"
 	"golang.org/x/tools/go/analysis"
 
 	"github.com/golangci/golangci-lint/v2/pkg/config"
@@ -57,14 +58,10 @@ func New(settings *config.GoModGuardSettings) *goanalysis.Linter {
 	}
 
 	return goanalysis.NewLinterFromAnalyzer(analyzer).
-		WithContextSetter(func(lintCtx *linter.Context) {
-			processor, err := gomodguard.NewProcessor(processorCfg)
-			if err != nil {
-				lintCtx.Log.Warnf("running gomodguard failed: %s: if you are not using go modules "+
-					"it is suggested to disable this linter", err)
-				return
-			}
-
+		WithModuleFile(false, func(file *modfile.File) error {
+			issues = nil
+			processor := &gomodguard.Processor{Config: processorCfg, Modfile: file}
+			processor.SetBlockedModules()
 			analyzer.Run = func(pass *analysis.Pass) (any, error) {
 				gomodguardIssues := processor.ProcessFiles(internal.GetGoFileNames(pass))
 
@@ -81,12 +78,12 @@ func New(settings *config.GoModGuardSettings) *goanalysis.Linter {
 
 				return nil, nil
 			}
+			return nil
 		}).
 		WithIssuesReporter(func(*linter.Context) []*goanalysis.Issue {
 			return issues
 		}).
-		WithLoadMode(goanalysis.LoadModeSyntax).
-		WithoutIssuesCache()
+		WithLoadMode(goanalysis.LoadModeSyntax)
 }
 
 // Only used the set YAML struct tags.

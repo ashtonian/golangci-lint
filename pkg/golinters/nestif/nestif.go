@@ -19,7 +19,8 @@ func New(settings *config.NestifSettings) *goanalysis.Linter {
 				return nil, nil
 			},
 		}).
-		WithLoadMode(goanalysis.LoadModeSyntax)
+		WithLoadMode(goanalysis.LoadModeSyntax).
+		WithPackageLocalInputs()
 }
 
 func runNestIf(pass *analysis.Pass, settings *config.NestifSettings) {

@@ -19,14 +19,12 @@ import (
 type runAnalyzersConfig interface {
 	getName() string
 	getLinterNameForDiagnostic(*Diagnostic) string
-	getAnalyzers() []*analysis.Analyzer
+	getLinters() []*Linter
 	useOriginalPackages() bool
-	reportIssues(*linter.Context) []*Issue
 	getLoadMode() LoadMode
-	UsesIssuesCache() bool
 }
 
-func runAnalyzers(cfg runAnalyzersConfig, lintCtx *linter.Context) ([]*result.Issue, error) {
+func runAnalyzers(cfg runAnalyzersConfig, lintCtx *linter.Context, inputKey string) ([]*result.Issue, error) {
 	log := lintCtx.Log.Child(logutils.DebugKeyGoAnalysis)
 	sw := timeutils.NewStopwatch("analyzers", log)
 
@@ -40,53 +38,124 @@ func runAnalyzers(cfg runAnalyzersConfig, lintCtx *linter.Context) ([]*result.Is
 		pkgs = lintCtx.OriginalPackages
 	}
 
-	var issues []*result.Issue
-	var pkgsFromCache map[*packages.Package]bool
-	if cfg.UsesIssuesCache() {
-		issues, pkgsFromCache = loadIssuesFromCache(pkgs, lintCtx, cfg.getAnalyzers())
+	linters := cfg.getLinters()
+	keys, facts, err := cacheKeys(linters, lintCtx.Cfg, cfg.getLoadMode(), inputKey)
+	if err != nil {
+		return nil, err
 	}
-
-	var pkgsToAnalyze []*packages.Package
-	for _, pkg := range pkgs {
-		if !pkgsFromCache[pkg] {
-			pkgsToAnalyze = append(pkgsToAnalyze, pkg)
-		}
-	}
-
-	diags, errs, passToPkg := runner.run(cfg.getAnalyzers(), pkgsToAnalyze)
-
-	defer func() {
-		if len(errs) == 0 && cfg.UsesIssuesCache() {
-			// If we try to save to cache even if we have compilation errors
-			// we won't see them on repeated runs.
-			saveIssuesToCache(pkgs, pkgsFromCache, issues, lintCtx, cfg.getAnalyzers())
-		}
-	}()
-
-	buildAllIssues := func() []*result.Issue {
-		var retIssues []*result.Issue
-
-		reportedIssues := cfg.reportIssues(lintCtx)
-		for _, reportedIssue := range reportedIssues {
-			if reportedIssue.Pkg == nil {
-				reportedIssue.Pkg = passToPkg[reportedIssue.Pass]
-			}
-
-			retIssues = append(retIssues, reportedIssue.Issue)
-		}
-
-		return slices.Concat(retIssues, buildIssues(diags, cfg.getLinterNameForDiagnostic))
-	}
-
-	errIssues, err := pkgerrors.BuildIssuesFromIllTypedError(errs, lintCtx)
+	runner.factKeys = facts
+	batch := loadLinterBatch(linters, pkgs, lintCtx, keys)
+	diags, errs, passToPkg := runner.run(batch.roots)
+	issues, err := pkgerrors.BuildIssuesFromIllTypedError(errs, lintCtx)
 	if err != nil {
 		return nil, err
 	}
 
-	issues = append(issues, errIssues...)
-	issues = append(issues, buildAllIssues()...)
+	for _, issue := range buildIssues(diags, cfg.getLinterNameForDiagnostic) {
+		entry := batch.entries[issue.FromLinter]
+		if !entry.hits[issue.Pkg] {
+			entry.fresh.diagnostics = append(entry.fresh.diagnostics, issue)
+		}
+	}
+
+	for _, l := range linters {
+		entry := batch.entries[l.Name()]
+		for _, report := range l.reportIssues(lintCtx) {
+			if report.Pkg == nil {
+				report.Pkg = passToPkg[report.Pass]
+			}
+			if !entry.hits[report.Pkg] {
+				entry.fresh.reported = append(entry.fresh.reported, report.Issue)
+			}
+		}
+		if len(errs) == 0 && entry.hits != nil && len(entry.hits) < len(pkgs) {
+			saveIssuesToCache(pkgs, entry.hits, entry.fresh, lintCtx, keys[l])
+		}
+		issues = append(issues, entry.cached.reported...)
+		issues = append(issues, entry.fresh.reported...)
+	}
+
+	// The first report on a line wins when uniq-by-line is enabled. Keep
+	// reporter output ahead of analysis diagnostics, including on partial hits.
+	for _, l := range linters {
+		entry := batch.entries[l.Name()]
+		issues = append(issues, entry.cached.diagnostics...)
+		issues = append(issues, entry.fresh.diagnostics...)
+	}
 
 	return issues, nil
+}
+
+type linterIssues struct {
+	reported, diagnostics []*result.Issue
+}
+
+type linterEntry struct {
+	hits          map[*packages.Package]bool
+	cached, fresh linterIssues
+}
+
+type linterBatch struct {
+	entries map[string]*linterEntry
+	roots   analysisRoots
+}
+
+func loadLinterBatch(linters []*Linter, pkgs []*packages.Package, lintCtx *linter.Context, keys map[*Linter]resultKey) linterBatch {
+	batch := linterBatch{
+		entries: make(map[string]*linterEntry),
+		roots:   analysisRoots{packages: make(map[*analysis.Analyzer][]*packages.Package)},
+	}
+	for _, l := range linters {
+		entry := new(linterEntry)
+		batch.entries[l.Name()] = entry
+		cacheable := l.UsesIssuesCache()
+		if l.cacheInputs != nil {
+			extra, ok := l.cacheInputs()
+			cacheable = cacheable && ok
+			key := keys[l]
+			key.subkey += "/" + extra
+			keys[l] = key
+		}
+		if cacheable {
+			entry.cached, entry.hits = loadIssuesFromCache(l.Name(), pkgs, lintCtx, keys[l])
+		}
+		var missing []*packages.Package
+		for _, pkg := range pkgs {
+			if !entry.hits[pkg] {
+				missing = append(missing, pkg)
+			}
+		}
+		for _, a := range l.analyzers {
+			batch.roots.add(a, missing)
+		}
+	}
+	return batch
+}
+
+type analysisRoots struct {
+	ordered  []*analysis.Analyzer
+	packages map[*analysis.Analyzer][]*packages.Package
+}
+
+func (r *analysisRoots) add(a *analysis.Analyzer, missing []*packages.Package) {
+	existing, ok := r.packages[a]
+	if !ok {
+		r.ordered = append(r.ordered, a)
+		r.packages[a] = missing
+		return
+	}
+	seen := make(map[*packages.Package]bool, len(existing))
+	for _, pkg := range existing {
+		seen[pkg] = true
+	}
+	// Distinct analyzers can share the same missing slice.
+	combined := slices.Clip(existing)
+	for _, pkg := range missing {
+		if !seen[pkg] {
+			combined = append(combined, pkg)
+		}
+	}
+	r.packages[a] = combined
 }
 
 func buildIssues(diags []*Diagnostic, linterNameBuilder func(diag *Diagnostic) string) []*result.Issue {

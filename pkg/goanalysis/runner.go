@@ -53,6 +53,7 @@ type runner struct {
 	log            logutils.Log
 	prefix         string // ensure unique analyzer names
 	pkgCache       *cache.Cache
+	factKeys       map[*analysis.Analyzer]string
 	loadGuard      *load.Guard
 	loadMode       LoadMode
 	passToPkg      map[*analysis.Pass]*packages.Package
@@ -80,12 +81,12 @@ func newRunner(prefix string, logger logutils.Log, pkgCache *cache.Cache, loadGu
 // It provides most of the logic for the main functions of both the
 // singlechecker and the multi-analysis commands.
 // It returns the appropriate exit code.
-func (r *runner) run(analyzers []*analysis.Analyzer, initialPackages []*packages.Package) ([]*Diagnostic,
+func (r *runner) run(inputs analysisRoots) ([]*Diagnostic,
 	[]error, map[*analysis.Pass]*packages.Package,
 ) {
-	debugf("Analyzing %d packages on load mode %s", len(initialPackages), r.loadMode)
+	debugf("Analyzing %d analyzers on load mode %s", len(inputs.packages), r.loadMode)
 
-	roots := r.analyze(initialPackages, analyzers)
+	roots := r.analyze(inputs)
 
 	diags, errs := extractDiagnostics(roots)
 
@@ -176,8 +177,7 @@ func (r *runner) buildActionFactDeps(act *action, a *analysis.Analyzer, pkg *pac
 	}
 }
 
-func (r *runner) prepareAnalysis(pkgs []*packages.Package,
-	analyzers []*analysis.Analyzer,
+func (r *runner) prepareAnalysis(inputs analysisRoots,
 ) (initialPkgs map[*packages.Package]bool, allActions, roots []*action) {
 	// Construct the action graph.
 
@@ -187,9 +187,13 @@ func (r *runner) prepareAnalysis(pkgs []*packages.Package,
 
 	// This place is memory-intensive: e.g. Istio project has 120k total actions.
 	// Therefore, optimize it carefully.
-	markedActions := make(map[actKey]struct{}, len(analyzers)*len(pkgs))
-	for _, a := range analyzers {
+	markedActions := make(map[actKey]struct{})
+	initialPkgs = make(map[*packages.Package]bool)
+	rootCount := 0
+	for a, pkgs := range inputs.packages {
+		rootCount += len(pkgs)
 		for _, pkg := range pkgs {
+			initialPkgs[pkg] = true
 			r.markAllActions(a, pkg, markedActions)
 		}
 	}
@@ -198,15 +202,9 @@ func (r *runner) prepareAnalysis(pkgs []*packages.Package,
 	actions := make(map[actKey]*action, totalActionsCount)
 	actAlloc := newActionAllocator(totalActionsCount)
 
-	initialPkgs = make(map[*packages.Package]bool, len(pkgs))
-	for _, pkg := range pkgs {
-		initialPkgs[pkg] = true
-	}
-
-	// Build nodes for initial packages.
-	roots = make([]*action, 0, len(pkgs)*len(analyzers))
-	for _, a := range analyzers {
-		for _, pkg := range pkgs {
+	roots = make([]*action, 0, rootCount)
+	for _, a := range inputs.ordered {
+		for _, pkg := range inputs.packages[a] {
 			root := r.makeAction(a, pkg, initialPkgs, actions, actAlloc)
 			root.IsRoot = true
 			roots = append(roots, root)
@@ -220,8 +218,8 @@ func (r *runner) prepareAnalysis(pkgs []*packages.Package,
 	return initialPkgs, allActions, roots
 }
 
-func (r *runner) analyze(pkgs []*packages.Package, analyzers []*analysis.Analyzer) []*action {
-	initialPkgs, actions, rootActions := r.prepareAnalysis(pkgs, analyzers)
+func (r *runner) analyze(inputs analysisRoots) []*action {
+	initialPkgs, actions, rootActions := r.prepareAnalysis(inputs)
 
 	actionPerPkg := map[*packages.Package][]*action{}
 	for _, act := range actions {
