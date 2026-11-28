@@ -148,7 +148,7 @@ func TestCgoOk(t *testing.T) {
 			"--show-stats=false",
 			"--default=all",
 		).
-		WithTargetPath(testdataDir, "cgo").
+		WithWorkingDir(isolatedFixture(t, "cgo")).
 		Runner().
 		Install().
 		Run().
@@ -362,7 +362,7 @@ linters:
 			"--show-stats=false",
 			"--default=all",
 		).
-		WithTargetPath(testdataDir, "unsafe").
+		WithWorkingDir(isolatedFixture(t, "unsafe")).
 		WithBinPath(binPath).
 		Runner().
 		Run().
@@ -475,7 +475,7 @@ func TestEnableAllFastAndEnableCanCoexist(t *testing.T) {
 			testshared.NewRunnerBuilder(t).
 				WithNoConfig().
 				WithArgs(test.args...).
-				WithTargetPath(testdataDir, minimalPkg).
+				WithWorkingDir(isolatedFixture(t, minimalPkg)).
 				WithBinPath(binPath).
 				Runner().
 				Run().
@@ -552,4 +552,13 @@ func TestPathPrefix(t *testing.T) {
 				ExpectOutputRegexp(test.pattern)
 		})
 	}
+}
+
+// All-linter tests inspect the target's go.mod as well as its Go files.
+func isolatedFixture(t *testing.T, name string) string {
+	t.Helper()
+	dir := t.TempDir()
+	require.NoError(t, os.CopyFS(dir, os.DirFS(filepath.Join(testdataDir, name))))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.com/fixture\ngo 1.26\n"), 0o600))
+	return dir
 }

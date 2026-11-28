@@ -26,9 +26,10 @@ type RunnerBuilder struct {
 	tb  testing.TB
 	log logutils.Log
 
-	binPath string
-	command string
-	env     []string
+	binPath    string
+	workingDir string
+	command    string
+	env        []string
 
 	configPath           string
 	noConfig             bool
@@ -54,6 +55,11 @@ func NewRunnerBuilder(tb testing.TB) *RunnerBuilder {
 func (b *RunnerBuilder) WithBinPath(binPath string) *RunnerBuilder {
 	b.binPath = binPath
 
+	return b
+}
+
+func (b *RunnerBuilder) WithWorkingDir(dir string) *RunnerBuilder {
+	b.workingDir = dir
 	return b
 }
 
@@ -185,12 +191,13 @@ func (b *RunnerBuilder) Runner() *Runner {
 	}
 
 	return &Runner{
-		binPath: b.binPath,
-		log:     b.log,
-		tb:      b.tb,
-		env:     b.env,
-		command: b.command,
-		args:    arguments,
+		binPath:    b.binPath,
+		workingDir: b.workingDir,
+		log:        b.log,
+		tb:         b.tb,
+		env:        b.env,
+		command:    b.command,
+		args:       arguments,
 	}
 }
 
@@ -198,10 +205,11 @@ type Runner struct {
 	log logutils.Log
 	tb  testing.TB
 
-	binPath string
-	env     []string
-	command string
-	args    []string
+	binPath    string
+	workingDir string
+	env        []string
+	command    string
+	args       []string
 
 	installOnce sync.Once
 }
@@ -265,6 +273,7 @@ func (r *Runner) Command() *exec.Cmd {
 
 	//nolint:gosec // we don't use user input here
 	cmd := exec.CommandContext(r.tb.Context(), r.binPath, runArgs...)
+	cmd.Dir = r.workingDir
 	// The environment of the runner is added last to be able to override the cache directory.
 	cmd.Env = append(os.Environ(), "GOLANGCI_LINT_CACHE="+r.tb.TempDir())
 	cmd.Env = append(cmd.Env, r.env...)

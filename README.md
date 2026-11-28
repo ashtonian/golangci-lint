@@ -15,6 +15,8 @@ integrates with all major IDEs, and includes over a hundred linters.
 
 From a checkout of this branch, run `go build ./cmd/golangci-lint`. The main module pins a patch to x/tools v0.53.0 that defers the Go environment lookup until goimports needs package discovery. Go applies this replacement when building from the checkout. A project that embeds this fork must carry the replacement in its own main module.
 
+When checking this checkout with `gomoddirectives` enabled, its default policy reports the x/tools replacement. To permit it explicitly, add `golang.org/x/tools` to `linters.settings.gomoddirectives.replace-allow-list`.
+
 ## Install `golangci-lint`
 
 - [On my machine](https://golangci-lint.run/docs/welcome/install/local);
