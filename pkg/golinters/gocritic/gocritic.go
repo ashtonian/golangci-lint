@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"go/ast"
+	"go/token"
 	"go/types"
 	"runtime"
 	"slices"
@@ -21,7 +22,10 @@ import (
 	"github.com/golangci/golangci-lint/v2/pkg/logutils"
 )
 
-const linterName = "gocritic"
+const (
+	linterName    = "gocritic"
+	ruleguardName = "ruleguard"
+)
 
 var (
 	debugf  = logutils.Debug(logutils.DebugKeyGoCritic)
@@ -51,13 +55,17 @@ Dynamic rules are written declaratively with AST patterns, filters, report messa
 		WithContextSetter(func(context *linter.Context) {
 			wrapper.init(context.Log, settings, replacer)
 		}).
-		WithLoadMode(goanalysis.LoadModeTypesInfo)
+		WithLoadMode(goanalysis.LoadModeTypesInfo).
+		WithCacheInputs(func() (string, bool) { return wrapper.ruleguard.cacheInput() })
 }
 
 type goCriticWrapper struct {
 	settingsWrapper *settingsWrapper
 	sizes           types.Sizes
 	once            sync.Once
+	enabled         []*gocriticlinter.CheckerInfo
+	ruleguard       *ruleguardCheck
+	initErr         error
 }
 
 func (w *goCriticWrapper) init(logger logutils.Log, settings *config.GoCriticSettings, replacer *strings.Replacer) {
@@ -79,6 +87,23 @@ func (w *goCriticWrapper) init(logger logutils.Log, settings *config.GoCriticSet
 	}
 
 	w.settingsWrapper = settingsWrapper
+	w.enabled = nil
+	w.ruleguard = nil
+	params := settingsWrapper.GetLowerCasedParams()
+	for _, info := range settingsWrapper.allCheckers {
+		if !settingsWrapper.IsCheckEnabled(info.Name) {
+			continue
+		}
+		if w.initErr = settingsWrapper.setCheckerParams(info, params); w.initErr != nil {
+			return
+		}
+		if info.Name == ruleguardName {
+			ctx := gocriticlinter.NewContext(token.NewFileSet(), w.sizes)
+			ctx.SetGoVersion(settingsWrapper.Go)
+			w.ruleguard = newRuleguardCheck(info, ctx)
+		}
+		w.enabled = append(w.enabled, info)
+	}
 }
 
 func (w *goCriticWrapper) run(pass *analysis.Pass) error {
@@ -86,6 +111,9 @@ func (w *goCriticWrapper) run(pass *analysis.Pass) error {
 		return errors.New("the settings wrapper is nil")
 	}
 
+	if w.initErr != nil {
+		return w.initErr
+	}
 	linterCtx := gocriticlinter.NewContext(pass.Fset, w.sizes)
 
 	linterCtx.SetGoVersion(w.settingsWrapper.Go)
@@ -108,27 +136,28 @@ func (w *goCriticWrapper) run(pass *analysis.Pass) error {
 			linterCtx.SetFileInfo(f.Name.Name, f)
 		}
 
-		runOnFile(pass, f, enabledCheckers)
+		for _, c := range enabledCheckers {
+			if c.Info.Name == ruleguardName {
+				w.ruleguard.report(pass, f, c)
+			} else {
+				reportCheck(pass, f, c)
+			}
+		}
 	}
 
 	return nil
 }
 
 func (w *goCriticWrapper) buildEnabledCheckers(linterCtx *gocriticlinter.Context) ([]*gocriticlinter.Checker, error) {
-	allLowerCasedParams := w.settingsWrapper.GetLowerCasedParams()
-
 	var enabledCheckers []*gocriticlinter.Checker
-	for _, info := range gocriticlinter.GetCheckersInfo() {
-		if !w.settingsWrapper.IsCheckEnabled(info.Name) {
-			continue
+	for _, info := range w.enabled {
+		var c *gocriticlinter.Checker
+		var err error
+		if info.Name == ruleguardName {
+			c, err = w.ruleguard.load()
+		} else {
+			c, err = gocriticlinter.NewChecker(linterCtx, info)
 		}
-
-		err := w.settingsWrapper.setCheckerParams(info, allLowerCasedParams)
-		if err != nil {
-			return nil, err
-		}
-
-		c, err := gocriticlinter.NewChecker(linterCtx, info)
 		if err != nil {
 			return nil, err
 		}
@@ -139,28 +168,24 @@ func (w *goCriticWrapper) buildEnabledCheckers(linterCtx *gocriticlinter.Context
 	return enabledCheckers, nil
 }
 
-func runOnFile(pass *analysis.Pass, f *ast.File, checks []*gocriticlinter.Checker) {
-	for _, c := range checks {
-		// All checkers are expected to use *lint.Context
-		// as read-only structure, so no copying is required.
-		for _, warn := range c.Check(f) {
-			diag := analysis.Diagnostic{
-				Pos:      warn.Pos,
-				Category: c.Info.Name,
-				Message:  fmt.Sprintf("%s: %s", c.Info.Name, warn.Text),
-			}
-
-			if warn.HasQuickFix() {
-				diag.SuggestedFixes = []analysis.SuggestedFix{{
-					TextEdits: []analysis.TextEdit{{
-						Pos:     warn.Suggestion.From,
-						End:     warn.Suggestion.To,
-						NewText: warn.Suggestion.Replacement,
-					}},
-				}}
-			}
-
-			pass.Report(diag)
+func reportCheck(pass *analysis.Pass, f *ast.File, c *gocriticlinter.Checker) {
+	for _, warn := range c.Check(f) {
+		diag := analysis.Diagnostic{
+			Pos:      warn.Pos,
+			Category: c.Info.Name,
+			Message:  fmt.Sprintf("%s: %s", c.Info.Name, warn.Text),
 		}
+
+		if warn.HasQuickFix() {
+			diag.SuggestedFixes = []analysis.SuggestedFix{{
+				TextEdits: []analysis.TextEdit{{
+					Pos:     warn.Suggestion.From,
+					End:     warn.Suggestion.To,
+					NewText: warn.Suggestion.Replacement,
+				}},
+			}}
+		}
+
+		pass.Report(diag)
 	}
 }

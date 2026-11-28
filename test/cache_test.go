@@ -391,3 +391,41 @@ func TestCache_packageLocalSyntax(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "p", "p.go"), []byte("package p\n"), 0o600))
 	run().ExpectExitCode(exitcodes.Success)
 }
+
+func TestCache_ruleguardSource(t *testing.T) {
+	bin := testshared.InstallGolangciLint(t)
+	dir := setupModule(t, map[string]string{
+		"go.mod": "module example.com/m\ngo 1.25\nrequire github.com/quasilyte/go-ruleguard/dsl v0.3.23\n",
+		"go.sum": `github.com/quasilyte/go-ruleguard/dsl v0.3.23 h1:lxjt5B6ZCiBeeNO8/oQsegE6fLeCzuMRoVWSkXC4uvY=
+github.com/quasilyte/go-ruleguard/dsl v0.3.23/go.mod h1:KeCP03KrjuSO0H1kTuZQCWlQPulDV6YMIXmpQss17rU=
+`,
+		"p/p.go": "package p\nfunc F(){ println(1) }\n",
+	})
+	path := filepath.Join(dir, "rules.go")
+	cacheDir := t.TempDir()
+	run := func() *testshared.RunnerResult {
+		return testshared.NewRunnerBuilder(t).WithBinPath(bin).WithConfig(fmt.Sprintf(`
+version: "2"
+linters:
+  default: none
+  enable: [gocritic]
+  settings:
+    gocritic:
+      disable-all: true
+      enabled-checks: [ruleguard]
+      settings:
+        ruleguard:
+          rules: %q
+          failOn: all
+`, path)).WithEnviron("GOLANGCI_LINT_CACHE="+cacheDir, debugCache).WithArgs("./p").Runner().Run()
+	}
+	writeRule := func(message string) {
+		src := fmt.Sprintf("package gorules\nimport \"github.com/quasilyte/go-ruleguard/dsl\"\nfunc check(m dsl.Matcher) {m.Match(\"println($x)\").Report(%q)}\n", message)
+		require.NoError(t, os.WriteFile(path, []byte(src), 0o600))
+	}
+	writeRule("first message")
+	run().ExpectExitCode(exitcodes.IssuesFound).ExpectOutputContains("first message")
+	run().ExpectExitCode(exitcodes.IssuesFound).ExpectOutputRegexp("gocritic: Loaded 1 .*analyzing 0/1 packages")
+	writeRule("second message")
+	run().ExpectExitCode(exitcodes.IssuesFound).ExpectOutputContains("second message").ExpectOutputNotContains("first message")
+}
