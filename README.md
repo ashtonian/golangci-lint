@@ -11,6 +11,10 @@
 It runs linters in parallel, uses caching, supports YAML configuration,
 integrates with all major IDEs, and includes over a hundred linters.
 
+## Build this fork
+
+From a checkout of this branch, run `go build ./cmd/golangci-lint`. The main module pins a patch to x/tools v0.53.0 that defers the Go environment lookup until goimports needs package discovery. Go applies this replacement when building from the checkout. A project that embeds this fork must carry the replacement in its own main module.
+
 ## Install `golangci-lint`
 
 - [On my machine](https://golangci-lint.run/docs/welcome/install/local);

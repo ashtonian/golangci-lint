@@ -239,3 +239,5 @@ require (
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
+
+replace golang.org/x/tools v0.53.0 => github.com/ashtonian/go-tools v0.0.0-20261128223547-439eaae6e904
