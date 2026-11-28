@@ -108,15 +108,7 @@ func loadLinterBatch(linters []*Linter, pkgs []*packages.Package, lintCtx *linte
 	for _, l := range linters {
 		entry := new(linterEntry)
 		batch.entries[l.Name()] = entry
-		cacheable := l.UsesIssuesCache()
-		if l.cacheInputs != nil {
-			extra, ok := l.cacheInputs()
-			cacheable = cacheable && ok
-			key := keys[l]
-			key.subkey += "/" + extra
-			keys[l] = key
-		}
-		if cacheable {
+		if l.UsesIssuesCache() && keys[l].subkey != "" {
 			entry.cached, entry.hits = loadIssuesFromCache(l.Name(), pkgs, lintCtx, keys[l])
 		}
 		var missing []*packages.Package

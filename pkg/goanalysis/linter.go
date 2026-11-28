@@ -131,8 +131,9 @@ func (lnt *Linter) WithContextSetter(cs func(*linter.Context)) *Linter {
 	return lnt
 }
 
-// WithPackageLocalInputs allows a syntax-only batch to reuse issues after an
-// imported package changes. The analyzer and its prerequisites must use only this package's syntax and settings.
+// WithPackageLocalInputs allows a syntax analyzer to reuse issues after an imported
+// package changes, including when batched with type-aware linters. The analyzer
+// and its prerequisites must use only this package's syntax and settings.
 func (lnt *Linter) WithPackageLocalInputs() *Linter {
 	lnt.packageLocal = true
 	return lnt

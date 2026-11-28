@@ -381,13 +381,16 @@ func TestCache_packageLocalSyntax(t *testing.T) {
 	})
 	cacheDir := t.TempDir()
 	run := func() *testshared.RunnerResult {
-		return runWithCache(t, bin, cacheDir, []string{debugCache}, "--enable=asciicheck,nestif", "./p")
+		return runWithCache(t, bin, cacheDir, []string{debugCache}, "--enable=asciicheck,nestif,govet", "./p")
 	}
 	run().ExpectExitCode(exitcodes.IssuesFound).ExpectOutputContains("(asciicheck)")
 	appendFile(t, filepath.Join(dir, "dep", "dep.go"), "// A comment.\n")
 	run().ExpectExitCode(exitcodes.IssuesFound).
 		ExpectOutputRegexp("asciicheck: Loaded 1 .*analyzing 0/1 packages").
-		ExpectOutputRegexp("nestif: Loaded 0 .*analyzing 0/1 packages")
+		ExpectOutputRegexp("nestif: Loaded 0 .*analyzing 0/1 packages").
+		ExpectOutputRegexp("govet: Loaded .*analyzing 1/1 packages")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "dep", "dep.go"), []byte("package dep\nconst M = 2\n"), 0o600))
+	run().ExpectExitCode(exitcodes.IssuesFound).ExpectOutputContains("undefined: dep.N", "(typecheck)")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "p", "p.go"), []byte("package p\n"), 0o600))
 	run().ExpectExitCode(exitcodes.Success)
 }

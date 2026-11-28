@@ -76,7 +76,7 @@ func (act *action) inheritFactsFromDeps() {
 func (act *action) persistFactsToCache() error {
 	analyzer := act.Analyzer
 
-	if len(analyzer.FactTypes) == 0 {
+	if len(analyzer.FactTypes) == 0 || act.runner.factKeys[analyzer] == "" {
 		return nil
 	}
 
@@ -129,6 +129,9 @@ func (act *action) persistFactsToCache() error {
 }
 
 func (act *action) loadPersistedFacts() bool {
+	if act.runner.factKeys[act.Analyzer] == "" {
+		return false
+	}
 	var facts []Fact
 
 	err := act.runner.pkgCache.Get(act.Package, cache.HashModeNeedAllDeps, act.runner.factKeys[act.Analyzer], &facts)
