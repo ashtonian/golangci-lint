@@ -2,7 +2,7 @@
 
 ## Overview
 
-Each release packages two native commands, the baseline configuration, and the ruleguard source. The golangci-lint executable includes the stmtlint module plugin. The standalone stmtlint command applies its suggested fixes. The same release supports local make targets and the public GitHub Action on Linux amd64, Linux arm64 (including 64-bit Raspberry Pi OS), and macOS arm64.
+Each release packages two native commands, the baseline configuration, and the ruleguard source. The golangci-lint executable includes the stmtlint module plugin. The standalone stmtlint command applies its suggested fixes. Run the test suite after applying fixes. The release checks variables whose addresses escape and log calls with blank or shadowed context parameters. Those log calls keep their diagnostics for manual correction. The same release supports local make targets and the public GitHub Action on Linux amd64, Linux arm64 (including 64-bit Raspberry Pi OS), and macOS arm64.
 
 ## Configuration
 

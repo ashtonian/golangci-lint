@@ -113,6 +113,28 @@ def rule_overrides(root, launcher, env):
     path.unlink()
 
 
+def context_suggestions(root, launcher, env):
+    module = root / "logscope"
+    module.mkdir()
+    (module / "go.mod").write_text("module example.com/logscope\n\ngo 1.26\n")
+    fixture = Path(__file__).parent / "testdata/logscope/scope.go"
+    target = module / "scope.go"
+    target.write_bytes(fixture.read_bytes())
+    report = module / "issues.json"
+    check(module, "go", "test", ".", env=env)
+    check(module, sys.executable, launcher, "run", "--enable-only=sloglint", "--fix",
+          "--output.json.path", str(report), ".", env=env, status=1)
+    check(module, "go", "test", ".", env=env)
+    fixed = target.read_text()
+    for call in ('WarnContext(ctx, "named")', 'WarnContext(req.Context(), "named request")'):
+        if call not in fixed:
+            raise AssertionError(f"missing applicable context fix {call}")
+    remaining = json.loads(report.read_text())["Issues"]
+    contexts = [issue for issue in remaining if issue["Text"] == "WarnContext should be used instead"]
+    if len(contexts) != 4:
+        raise AssertionError(f"expected four context findings for manual fixes: {remaining}")
+
+
 def check_build_targets(root, env):
     module = root / "targets"
     module.mkdir()
@@ -248,6 +270,7 @@ func Number(s string) error {
             if not any(i["FromLinter"] == name and text in i["Text"] for i in findings):
                 raise AssertionError(f"{name} missing from {findings}")
         marked_diagnostics(root, launcher, env)
+        context_suggestions(root, launcher, env)
         rule_overrides(root, launcher, env)
         check_build_targets(root, env)
         overlay = {

@@ -4,6 +4,7 @@ on:
     paths:
       - 'toolchain/**'
       - 'pkg/golinters/gocritic/**'
+      - 'pkg/golinters/sloglint/**'
       - '.github/workflows/toolchain-release.yml'
       - 'action.yml'
       - 'go.mod'
