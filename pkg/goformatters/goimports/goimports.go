@@ -10,21 +10,29 @@ import (
 
 const Name = "goimports"
 
-type Formatter struct{}
+type Formatter struct {
+	session *imports.Session
+}
 
 func New(settings *config.GoImportsSettings) *Formatter {
 	if settings != nil {
 		imports.LocalPrefix = strings.Join(settings.LocalPrefixes, ",")
 	}
 
-	return &Formatter{}
+	session := imports.NewSession(imports.LocalPrefix)
+	formatter := &Formatter{session: session}
+	return formatter
 }
 
 func (*Formatter) Name() string {
 	return Name
 }
 
-func (*Formatter) Format(filename string, src []byte) ([]byte, error) {
-	// The `imports.LocalPrefix` (`settings.LocalPrefixes`) is a global var.
-	return imports.Process(filename, src, nil)
+func (f *Formatter) Format(filename string, src []byte) ([]byte, error) {
+	if f == nil || f.session == nil {
+		formatted, err := imports.Process(filename, src, nil)
+		return formatted, err
+	}
+	formatted, err := f.session.Process(filename, src, nil)
+	return formatted, err
 }

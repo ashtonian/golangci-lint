@@ -240,4 +240,4 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace golang.org/x/tools v0.53.0 => github.com/ashtonian/go-tools v0.0.0-20261128223547-439eaae6e904
+replace golang.org/x/tools v0.53.0 => github.com/ashtonian/go-tools v0.0.0-20261129000325-b7d015f825e3
