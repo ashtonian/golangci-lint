@@ -1,9 +1,6 @@
 .DEFAULT_GOAL = test
 .PHONY: FORCE
 
-# enable consistent Go 1.12/1.13 GOPROXY behavior.
-export GOPROXY = https://proxy.golang.org
-
 BINARY = golangci-lint
 ifeq ($(OS),Windows_NT)
 	BINARY := $(BINARY).exe

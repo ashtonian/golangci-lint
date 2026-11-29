@@ -1,5 +1,9 @@
 name: Install lint toolchain
 description: Verify and install the lint release pinned by the checked-out project.
+outputs:
+  executable:
+    description: Launcher that applies the checked-out project's release pin and overlay.
+    value: ${{ github.action_path }}/toolchain/bin/golangci-lint
 runs:
   using: composite
   steps:
@@ -7,7 +11,4 @@ runs:
       shell: bash
       env:
         TOOLCHAIN_ACTION: ${{ github.action_path }}
-      run: |
-        set -euo pipefail
-        python3 "$TOOLCHAIN_ACTION/toolchain/install.py" install
-        echo "$TOOLCHAIN_ACTION/toolchain/bin" >> "$GITHUB_PATH"
+      run: python3 "$TOOLCHAIN_ACTION/toolchain/install.py" install

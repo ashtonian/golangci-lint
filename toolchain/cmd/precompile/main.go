@@ -76,6 +76,7 @@ func buildRuleguard(ctx *linter.Context, info *linter.CheckerInfo) (*linter.Chec
 	if err != nil {
 		return err
 	}
-	err = os.WriteFile(outputPath, formatted, 0o600)
+	const generatedFileMode = 0o600
+	err = os.WriteFile(outputPath, formatted, generatedFileMode)
 	return err
 }

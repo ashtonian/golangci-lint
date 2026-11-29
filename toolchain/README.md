@@ -44,7 +44,7 @@ python3 tools/install-lint.py effective-config
 python3 tools/install-lint.py stmtlint -fix ./...
 ```
 
-In GitHub Actions, check out the consumer and set up its Go toolchain. Use the root action from this repository at a full commit SHA. It installs the version in the consumer's lock file and puts the launcher on `PATH` as `golangci-lint`. Subsequent steps can run `golangci-lint run ./...` or invoke their normal make target. Public downloads require no access token.
+In GitHub Actions, check out the consumer and set up its Go toolchain. Use the root action from this repository at a full commit SHA. It installs the version in the consumer's lock file. Give the step an ID such as `lint` and use its `executable` output as the lint command, or invoke the project's normal make target. Public downloads require no access token.
 
 ## Build and test
 
