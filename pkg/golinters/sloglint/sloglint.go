@@ -44,7 +44,7 @@ func New(settings *config.SloglintSettings) *goanalysis.Linter {
 	analyzer.Run = func(pass *analysis.Pass) (any, error) {
 		checked := *pass
 		checked.Report = func(diagnostic analysis.Diagnostic) {
-			if !validContextFix(pass, diagnostic) {
+			if !validContextFix(pass, &diagnostic) {
 				diagnostic.SuggestedFixes = nil
 			}
 
@@ -62,7 +62,7 @@ func New(settings *config.SloglintSettings) *goanalysis.Linter {
 
 // sloglint selects a parameter by its declaration. A blank or shadowed
 // parameter can make that identifier unusable at the log call.
-func validContextFix(pass *analysis.Pass, diagnostic analysis.Diagnostic) bool {
+func validContextFix(pass *analysis.Pass, diagnostic *analysis.Diagnostic) bool {
 	method, contextDiagnostic := strings.CutSuffix(diagnostic.Message, " should be used instead")
 	if !contextDiagnostic || !strings.HasSuffix(method, "Context") || len(diagnostic.SuggestedFixes) == 0 {
 		return true
