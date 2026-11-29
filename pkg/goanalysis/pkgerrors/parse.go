@@ -18,37 +18,45 @@ func parseError(srcErr packages.Error) (*result.Issue, error) {
 		return nil, err
 	}
 
-	return &result.Issue{
+	issue := &result.Issue{
 		Pos:        *pos,
 		Text:       srcErr.Msg,
 		FromLinter: "typecheck",
-	}, nil
+	}
+	return issue, nil
 }
 
 func parseErrorPosition(pos string) (*token.Position, error) {
-	// file:line(<optional>:column)
-	parts := strings.Split(pos, ":")
-	if len(parts) == 1 {
-		return nil, errors.New("no colons")
+	// Parse from the right because the filename may include a drive letter or other colons.
+	last := strings.LastIndexByte(pos, ':')
+	if last < 0 {
+		err := errors.New("missing position separator")
+		return nil, err
 	}
 
-	file := parts[0]
-	line, err := strconv.Atoi(parts[1])
+	file := pos[:last]
+	suffix := pos[last+1:]
+	line, err := strconv.Atoi(suffix)
 	if err != nil {
-		return nil, fmt.Errorf("can't parse line number %q: %w", parts[1], err)
+		err = fmt.Errorf("parsing position %q: %w", pos, err)
+		return nil, err
 	}
 
 	var column int
-	if len(parts) == 3 { // got column
-		column, err = strconv.Atoi(parts[2])
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse column from %q: %w", parts[2], err)
+	previous := strings.LastIndexByte(file, ':')
+	if previous >= 0 {
+		previousLine, lineErr := strconv.Atoi(file[previous+1:])
+		if lineErr == nil {
+			file = file[:previous]
+			column = line
+			line = previousLine
 		}
 	}
 
-	return &token.Position{
+	position := &token.Position{
 		Filename: file,
 		Line:     line,
 		Column:   column,
-	}, nil
+	}
+	return position, nil
 }

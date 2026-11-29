@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/tools/go/packages"
 )
 
@@ -15,6 +16,10 @@ func Test_parseError(t *testing.T) {
 	}{
 		{"f.go:1:2", "", true},
 		{"f.go:1", "", true},
+		{`C:\work\p.go:31:9`, "", true},
+		{`D:\work\p.go:31`, "", true},
+		{"/work/dir:label/p.go:2:4", "", true},
+		{"f.go:1:bad", "", false},
 		{"f.go", "", false},
 		{"f.go: 1", "", false},
 	}
@@ -29,7 +34,7 @@ func Test_parseError(t *testing.T) {
 			continue
 		}
 
-		assert.NotNil(t, i)
+		require.NotNil(t, i)
 
 		pos := fmt.Sprintf("%s:%d", i.FilePath(), i.Line())
 		if i.Pos.Column != 0 {

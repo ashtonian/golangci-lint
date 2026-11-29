@@ -321,8 +321,8 @@ func TestCache_workspaceManifests(t *testing.T) {
 		return runWithCache(t, bin, cacheDir, []string{"GOWORK=" + filepath.Join(dir, "go.work"), debugCache},
 			"--enable=gomoddirectives", "./a/...", "./b/...").ExpectExitCode(exitcodes.IssuesFound)
 	}
-	const a = "a/go.mod:3:1: local replacement are not allowed: example.com/adep"
-	const b = "b/go.mod:3:1: local replacement are not allowed: example.com/bdep"
+	a := filepath.Join("a", "go.mod") + ":3:1: local replacement are not allowed: example.com/adep"
+	b := filepath.Join("b", "go.mod") + ":3:1: local replacement are not allowed: example.com/bdep"
 	run().ExpectOutputContains(a, b)
 	run().ExpectOutputContains(a, b, "analyzing 0/1 packages")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "a", "go.mod"), []byte("module example.com/a\ngo 1.25\n"), 0o600))

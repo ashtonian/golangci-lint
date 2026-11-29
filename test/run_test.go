@@ -10,6 +10,7 @@ import (
 	_ "github.com/valyala/quicktemplate"
 
 	"github.com/golangci/golangci-lint/v2/pkg/exitcodes"
+	"github.com/golangci/golangci-lint/v2/pkg/fsutils"
 	"github.com/golangci/golangci-lint/v2/test/testshared"
 )
 
@@ -543,6 +544,7 @@ func TestPathPrefix(t *testing.T) {
 
 	for _, test := range testCases {
 		t.Run(test.desc, func(t *testing.T) {
+			pattern := fsutils.NormalizePathInRegex(test.pattern)
 			testshared.NewRunnerBuilder(t).
 				WithArgs("--show-stats=false").
 				WithArgs(test.args...).
@@ -550,7 +552,7 @@ func TestPathPrefix(t *testing.T) {
 				WithBinPath(binPath).
 				Runner().
 				Run().
-				ExpectOutputRegexp(test.pattern)
+				ExpectOutputRegexp(pattern)
 		})
 	}
 }

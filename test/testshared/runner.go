@@ -15,7 +15,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/golangci/golangci-lint/v2/pkg/exitcodes"
-	"github.com/golangci/golangci-lint/v2/pkg/fsutils"
 	"github.com/golangci/golangci-lint/v2/pkg/logutils"
 )
 
@@ -306,11 +305,11 @@ func (r *RunnerResult) ExpectExitCode(possibleCodes ...int) *RunnerResult {
 	return r
 }
 
-// ExpectOutputRegexp can be called with either a string or compiled regexp
+// ExpectOutputRegexp matches the process output verbatim.
 func (r *RunnerResult) ExpectOutputRegexp(s string) *RunnerResult {
 	r.tb.Helper()
 
-	assert.Regexp(r.tb, fsutils.NormalizePathInRegex(s), r.output, "exit code is %d", r.exitCode)
+	assert.Regexp(r.tb, s, r.output, "exit code is %d", r.exitCode)
 	return r
 }
 
