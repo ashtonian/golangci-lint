@@ -163,8 +163,8 @@ func (fp *filePlanner) bindInit(d *draft, s site, cur inspector.Cursor, assign *
 func (fp *filePlanner) renameInit(d *draft, s site, cur inspector.Cursor, assign *ast.AssignStmt, i int, name *initName) string {
 	candidates := initNameCandidates(fp.info, assign, i, name.inner)
 	single := len(assign.Lhs) == 1 && len(assign.Rhs) == 1
-	innerCaptured := fp.index.captured[name.inner]
-	if !single || innerCaptured {
+	innerObservable := fp.index.observable(name.inner)
+	if !single || innerObservable {
 		namer := fp.newNamer(s, d)
 		fresh, found := namer.pick(candidates...)
 		if !found {
@@ -199,15 +199,15 @@ func (fp *filePlanner) applyInitName(d *draft, s site, name initName) {
 	switch name.kind {
 	case bindNew, bindMerge, bindRename:
 		pv := &plannedVar{
-			name:     declaredName,
-			typ:      name.inner.Type(),
-			scope:    s.scope,
-			pos:      s.pos,
-			fn:       s.fn.body,
-			lastRead: lastUse,
-			captured: fp.index.captured[name.inner],
-			source:   name.source,
-			inner:    name.inner,
+			name:       declaredName,
+			typ:        name.inner.Type(),
+			scope:      s.scope,
+			pos:        s.pos,
+			fn:         s.fn.body,
+			lastRead:   lastUse,
+			observable: fp.index.observable(name.inner),
+			source:     name.source,
+			inner:      name.inner,
 		}
 		d.declares = append(d.declares, pv)
 		if name.kind == bindMerge {
@@ -231,7 +231,7 @@ func (fp *filePlanner) classifyInitName(s site, cur inspector.Cursor, id *ast.Id
 	}
 	name := id.Name
 	innerType := inner.Type()
-	innerCaptured := fp.index.captured[inner]
+	innerObservable := fp.index.observable(inner)
 	found := initName{id: id, inner: inner}
 	declared := fp.lookupIn(s.scope, name)
 	if declared != nil {
@@ -239,7 +239,7 @@ func (fp *filePlanner) classifyInitName(s site, cur inspector.Cursor, id *ast.Id
 		if declaredPos < s.pos {
 			// The block declared the name earlier: assign that variable, while its value is
 			// dead from here on.
-			reusable := !innerCaptured && fp.reusableInBlock(declared, innerType, s)
+			reusable := !innerObservable && fp.reusableInBlock(declared, innerType, s)
 			if !reusable {
 				reason := declinedLive + name
 				renamed := found.renamed(reason)
@@ -252,7 +252,7 @@ func (fp *filePlanner) classifyInitName(s site, cur inspector.Cursor, id *ast.Id
 		// ahead of that declaration; otherwise this one does.
 		pv := fp.plannedAt(s.scope, name, s.pos)
 		if pv != nil {
-			reusable := !innerCaptured && fp.plannedReusable(pv, s, innerType)
+			reusable := !innerObservable && fp.plannedReusable(pv, s, innerType)
 			if !reusable {
 				reason := declinedCollides + name
 				renamed := found.renamed(reason)
@@ -263,8 +263,8 @@ func (fp *filePlanner) classifyInitName(s site, cur inspector.Cursor, id *ast.Id
 			return found, ""
 		}
 		later, laterID := laterDeclaration(fp.info, s, declared)
-		laterType := declared.Type()
-		mergeable := later != nil && !innerCaptured && types.Identical(laterType, innerType)
+		laterVar, isVar := declared.(*types.Var)
+		mergeable := later != nil && isVar && !innerObservable && !fp.index.observable(laterVar) && types.Identical(laterVar.Type(), innerType)
 		if !mergeable {
 			reason := declinedRedeclared + name
 			renamed := found.renamed(reason)
@@ -282,7 +282,7 @@ func (fp *filePlanner) classifyInitName(s site, cur inspector.Cursor, id *ast.Id
 	}
 	pv := fp.plannedAt(s.scope, name, s.pos)
 	if pv != nil {
-		reusable := !innerCaptured && fp.plannedReusable(pv, s, innerType)
+		reusable := !innerObservable && fp.plannedReusable(pv, s, innerType)
 		if !reusable {
 			reason := declinedCollides + name
 			renamed := found.renamed(reason)
@@ -295,7 +295,7 @@ func (fp *filePlanner) classifyInitName(s site, cur inspector.Cursor, id *ast.Id
 	outer := fp.resolve(name, s.scope, s.pos)
 	switch {
 	case outer.planned != nil:
-		reusable := !innerCaptured && fp.plannedReusable(outer.planned, s, innerType)
+		reusable := !innerObservable && fp.plannedReusable(outer.planned, s, innerType)
 		if reusable {
 			found.kind = bindReuseOuter
 			found.planned = outer.planned
@@ -303,7 +303,7 @@ func (fp *filePlanner) classifyInitName(s site, cur inspector.Cursor, id *ast.Id
 		}
 	case outer.obj != nil:
 		v, isOuterVar := outer.obj.(*types.Var)
-		if !isOuterVar || innerCaptured {
+		if !isOuterVar || innerObservable {
 			break
 		}
 		outerType := v.Type()
@@ -467,7 +467,7 @@ func (fp *filePlanner) reusableInBlock(declared types.Object, t types.Type, s si
 		return false
 	}
 	blockType := block.Type()
-	reusable := types.Identical(blockType, t) && !s.fn.isResult(block) && !fp.index.captured[block] &&
+	reusable := types.Identical(blockType, t) && !s.fn.isResult(block) && !fp.index.observable(block) &&
 		overwrittenBeforeRead(fp.info, s.anchor, block) && !fp.assignReported(block, s)
 	return reusable
 }

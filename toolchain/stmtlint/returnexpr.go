@@ -562,7 +562,7 @@ func (fp *filePlanner) appendTarget(d *draft, s site, i int, exprType types.Type
 	}
 	name := v.Name()
 	baseType := v.Type()
-	observable := fp.index.captured[v] || fp.index.addressed[v]
+	observable := fp.index.observable(v)
 	usable := s.fn.declares(v) && !observable && types.Identical(baseType, exprType) && !d.taken[name]
 	if !usable {
 		return none, false
@@ -639,7 +639,7 @@ func (fp *filePlanner) errTarget(d *draft, s site, exprType types.Type) (target,
 	switch {
 	case visible.planned != nil:
 		pv := visible.planned
-		owned := pv.fn == s.fn.body && !pv.captured
+		owned := pv.fn == s.fn.body && !pv.observable
 		if !owned {
 			return none, declinedErrNotOwned
 		}
@@ -660,7 +660,7 @@ func (fp *filePlanner) errTarget(d *draft, s site, exprType types.Type) (target,
 		if !types.AssignableTo(exprType, varType) {
 			return none, declinedErrType
 		}
-		owned := s.fn.isResult(v) || (s.fn.declares(v) && !fp.index.captured[v])
+		owned := (s.fn.isResult(v) || s.fn.declares(v)) && !fp.index.observable(v)
 		if !owned {
 			return none, declinedErrNotOwned
 		}

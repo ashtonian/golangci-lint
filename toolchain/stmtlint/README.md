@@ -1,5 +1,7 @@
 # stmtlint
 
+When a fix moves a short declaration out of a branch, it preserves independent variable storage. A variable referenced by a closure, a retained address or an array slice requires a separate declaration. If the fixer cannot give it an unambiguous name, it reports the statement for manual review.
+
 ## Overview
 
 stmtlint checks Go statement readability and offers fixes that preserve evaluation order and types. It is a

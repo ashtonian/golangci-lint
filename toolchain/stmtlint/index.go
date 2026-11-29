@@ -179,6 +179,9 @@ func (vs *valueSources) record(n ast.Node) {
 		if x.Op == token.AND {
 			vs.markAddressed(x.X)
 		}
+	case *ast.SliceExpr:
+		// Slicing an array retains a reference to the variable's inline storage.
+		vs.markIndexedStorage(x.X)
 	case *ast.SelectorExpr:
 		if vs.takesAddress(x) {
 			vs.markAddressed(x.X)
@@ -239,12 +242,50 @@ func (vs *valueSources) markMixed(e ast.Expr) {
 	vs.mixed[v] = true
 }
 
+// markAddressed follows inline fields and array elements to the variable that owns them.
+// Reassigning a pointer or slice descriptor does not overwrite its pointee or backing array.
 func (vs *valueSources) markAddressed(e ast.Expr) {
-	v := vs.variable(e)
-	if v == nil {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.Ident:
+		v := vs.variable(x)
+		if v != nil {
+			vs.addressed[v] = true
+		}
+	case *ast.SelectorExpr:
+		receiver := vs.info.TypeOf(x.X)
+		if receiver == nil {
+			return
+		}
+		_, throughPointer := receiver.Underlying().(*types.Pointer)
+		if !throughPointer {
+			vs.markAddressed(x.X)
+		}
+	case *ast.IndexExpr:
+		vs.markIndexedStorage(x.X)
+	}
+}
+
+func (vs *valueSources) markIndexedStorage(e ast.Expr) {
+	t := vs.info.TypeOf(e)
+	if t == nil {
 		return
 	}
-	vs.addressed[v] = true
+	switch types.Unalias(t).(type) {
+	case *types.TypeParam:
+		vs.markAddressed(e)
+	default:
+		_, array := t.Underlying().(*types.Array)
+		if array {
+			vs.markAddressed(e)
+		}
+	}
+}
+
+// observable reports whether another expression can still observe the variable's storage
+// after its last direct read.
+func (x *index) observable(v *types.Var) bool {
+	observable := x.captured[v] || x.addressed[v]
+	return observable
 }
 
 // markHeaderNames records the names the init clause of an if or switch header n declares.

@@ -297,7 +297,11 @@ func Number(s string) error {
                 for i in findings
             ):
                 raise AssertionError(f"nested module lost {linter} findings")
+        bindings = Path(__file__).resolve().parent / "testdata" / "bindings" / "bindings_test.go"
+        (root / "bindings_test.go").write_bytes(bindings.read_bytes())
+        check(root, "go", "test", "-count=1", "-run", "^TestIndependentBindings$", ".", env=env)
         check(root, sys.executable, launcher, "stmtlint", "-fix", "./...", env=env, status=0)
+        check(root, "go", "test", "-count=1", "-run", "^TestIndependentBindings$", ".", env=env)
         if "if _, err :=" in (root / "consumer.go").read_text():
             raise AssertionError("standalone fixer left the if header intact")
         check(root, "go", "test", "./...", env=env)

@@ -218,8 +218,8 @@ type plannedVar struct {
 	// lastRead is the last position where a statement of the group reads the variable.
 	// Later in the block nothing else reads it, so a later statement may assign it.
 	lastRead token.Pos
-	// captured is true when a closure holds the variable, so no other statement may assign it.
-	captured bool
+	// observable prevents reuse when a closure or an alias retains the variable.
+	observable bool
 	// source is the text of the expression whose value the variable holds, or "" when it
 	// holds anything else, such as an err several statements assign.
 	source string
@@ -233,7 +233,7 @@ type plannedVar struct {
 func (pv *plannedVar) reusableAt(fn *ast.BlockStmt, t types.Type, pos token.Pos) bool {
 	sameFunction := pv.fn == fn
 	identical := types.Identical(pv.typ, t)
-	reusable := sameFunction && identical && !pv.captured && pv.lastRead < pos
+	reusable := sameFunction && identical && !pv.observable && pv.lastRead < pos
 	return reusable
 }
 
@@ -559,7 +559,7 @@ func (fp *filePlanner) resolve(name string, scope *types.Scope, pos token.Pos) b
 // whose value v takes (see bindingFor): what it reads doesn't count, and no loop does, since
 // the return leaves them all.
 func (fp *filePlanner) deadFrom(v *types.Var, s site, cur inspector.Cursor, returned ast.Expr) bool {
-	local := s.fn.declares(v) && !s.fn.isResult(v) && !fp.index.captured[v]
+	local := s.fn.declares(v) && !s.fn.isResult(v) && !fp.index.observable(v)
 	if !local || fp.assignReported(v, s) {
 		return false
 	}
