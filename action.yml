@@ -1,5 +1,10 @@
 name: Install lint toolchain
 description: Verify and install the lint release pinned by the checked-out project.
+inputs:
+  working-directory:
+    description: Path to the consumer checkout, relative to the workspace.
+    required: false
+    default: '.'
 outputs:
   executable:
     description: Launcher that applies the checked-out project's release pin and overlay.
@@ -9,6 +14,7 @@ runs:
   steps:
     - name: Install pinned lint release
       shell: bash
+      working-directory: ${{ inputs.working-directory }}
       env:
         TOOLCHAIN_ACTION: ${{ github.action_path }}
       run: python3 "$TOOLCHAIN_ACTION/toolchain/install.py" install

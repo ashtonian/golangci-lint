@@ -63,6 +63,10 @@ a target executable or its tests requires compatible hardware or emulation.
 
 In GitHub Actions, check out the consumer and set up its Go toolchain. Use the root action from this repository at a full commit SHA. It installs the version in the consumer's lock file. Give the step an ID such as `lint` and use its `executable` output as the lint command, or invoke the project's normal make target. Public downloads require no access token.
 
+When `actions/checkout` uses `path`, pass the same path as the install Action's
+`working-directory` input. It defaults to the workspace root. Run the lint command
+from the checkout or one of its modules.
+
 ## Build and test
 
 The release workflow builds each platform natively. To exercise packaging from a source checkout:
