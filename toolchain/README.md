@@ -33,6 +33,11 @@ Ignore `.lint-toolchain.generated.json` and `.lint-toolchain.generated.json.tmp`
 
 Consumers need Git, Go for loading the project being analyzed, and Python 3.9 or newer. The first installation fetches public release assets over HTTPS. Project dependencies follow the project's usual Go module and workspace settings. Additional project-specific ruleguard Go files retain go-critic's source loading requirements. The release carries the compiled form of its own rules.
 
+The release workflow builds both executables with Go 1.27.4. The Linux arm64 linter
+requires an AArch64 userspace with glibc 2.34 or newer. On Raspberry Pi OS,
+`dpkg --print-architecture` should report `arm64`; `getconf GNU_LIBC_VERSION`
+prints the installed glibc version.
+
 ## Commands
 
 Use the installer from a pinned checkout of this fork, or keep a verified copy of that revision's `toolchain/install.py` with the consumer's build tooling. Run it from anywhere in the consuming Git worktree. The installer verifies the selected bundle before forwarding the command.
