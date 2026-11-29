@@ -91,11 +91,21 @@ linters:
 }
 
 func TestSymlinkLoop(t *testing.T) {
+	binPath := testshared.InstallGolangciLint(t)
+	dir := setupModule(t, map[string]string{
+		"go.mod":   "module example.com/loop\n\ngo 1.25\n",
+		"pkg/p.go": "package p\n",
+	})
+	link := filepath.Join(dir, "pkg", "subpkg")
+	err := os.Symlink("..", link)
+	require.NoError(t, err)
+
 	testshared.NewRunnerBuilder(t).
+		WithBinPath(binPath).
+		WithNoConfig().
 		WithArgs("--show-stats=false").
-		WithTargetPath(testdataDir, "symlink_loop", "...").
+		WithTargetPath(dir, "...").
 		Runner().
-		Install().
 		Run().
 		ExpectNoIssues()
 }

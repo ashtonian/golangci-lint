@@ -41,6 +41,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Check the Action can be unpacked on a consumer runner
+        if: matrix.platform == 'linux-amd64'
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/action-archive"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/action-archive"
+          cp -RL "$RUNNER_TEMP/action-archive" "$RUNNER_TEMP/installed-action"
+          test -x "$RUNNER_TEMP/installed-action/toolchain/bin/golangci-lint"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.27.4'
