@@ -29,6 +29,21 @@ def extend(base, change, path=()):
         raise ValueError("stmtlint rules are required by the baseline")
     if isinstance(base, list) and isinstance(change, list):
         result = list(base)
+        if path == ("linters", "settings", "revive", "rules"):
+            by_name = {rule["name"]: index for index, rule in enumerate(base)}
+            for rule in change:
+                if not isinstance(rule, dict) or not isinstance(rule.get("name"), str):
+                    raise ValueError("revive rules require a name")
+                name = rule["name"]
+                if name not in by_name:
+                    by_name[name] = len(result)
+                    result.append(rule)
+                    continue
+                if rule.get("disabled"):
+                    raise ValueError(f"required revive rule disabled: {name}")
+                index = by_name[name]
+                result[index] = extend(result[index], rule, (*path, name))
+            return result
         for value in change:
             if value not in result:
                 result.append(value)
@@ -61,10 +76,16 @@ def compose(root):
             raise ValueError(f"invalid substitute for {name}")
         if not all(isinstance(v, str) and v.strip() for v in reason.values()):
             raise ValueError(f"{name} requires a replacement command and reason")
-    # Expand the standard set when a consumer enumerates linters individually.
-    # New baseline linters still propagate at the next release-pin bump.
-    if config.get("linters", {}).get("default") == "none":
-        baseline["linters"]["default"] = "none"
+    selection = config.get("linters", {})
+    if not isinstance(selection, dict):
+        raise ValueError("linters must be an object")
+    explicit_substitutes = set(selection.get("enable", [])) & subs.keys()
+    if explicit_substitutes:
+        raise ValueError(f'linters both enabled and substituted: {", ".join(sorted(explicit_substitutes))}')
+    default = selection.get("default")
+    if default in ("all", "fast", "none"):
+        # Keep baseline linters when the consumer chooses a different default group.
+        baseline["linters"]["default"] = default
         baseline["linters"]["enable"] = sorted(required)
     result = extend(baseline, config)
     linters = result["linters"]

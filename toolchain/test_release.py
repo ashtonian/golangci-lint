@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tarfile
@@ -48,6 +49,111 @@ def policy_change(archive, release_dir, tag, platform):
     manifest = dest / "manifest.json"
     manifest.write_text(json.dumps({"version": tag, "assets": {output.name: checksum}}))
     return {"version": tag, "manifest_sha256": hashlib.sha256(manifest.read_bytes()).hexdigest()}
+
+
+def marked_diagnostics(root, launcher, env):
+    project = root / "fixture"
+    project.mkdir()
+    (project / "go.mod").write_text("module example.com/fixture\n\ngo 1.26\n")
+    source = (Path(__file__).parent / "testdata/diagnostics.go").read_text()
+    (project / "fixture.go").write_text(source)
+    expected = {"F": set(), "S": set()}
+    for line, text in enumerate(source.splitlines(), start=1):
+        marks = re.search(r"// ([FS](?: [FS])*)$", text)
+        if marks:
+            for mark in marks[1].split():
+                expected[mark].add(line)
+    report = project / "report.json"
+    check(
+        project,
+        sys.executable,
+        launcher,
+        "run",
+        "--output.json.path",
+        str(report),
+        "./...",
+        env=env,
+        status=1,
+    )
+    issues = json.loads(report.read_text())["Issues"]
+    for mark, linter in (("F", "gocritic"), ("S", "stmtlint")):
+        actual = {
+            issue["Pos"]["Line"]
+            for issue in issues
+            if issue["FromLinter"] == linter
+            and (linter != "gocritic" or "ruleguard:" in issue["Text"])
+        }
+        if not expected[mark] or actual != expected[mark]:
+            raise AssertionError(
+                f"{linter}: expected {sorted(expected[mark])}, got {sorted(actual)}"
+            )
+
+
+def rule_overrides(root, launcher, env):
+    path = root / ".lint-overlay.json"
+    options = {"name": "early-return", "severity": "warning"}
+    config = {"linters": {"default": "all", "settings": {"revive": {"rules": [options]}}}}
+    path.write_text(json.dumps({"config": config}))
+    cmd = [sys.executable, launcher, "effective-config"]
+    merged = json.loads(check(root, *cmd, env=env))["linters"]
+    rules = [
+        rule for rule in merged["settings"]["revive"]["rules"] if rule["name"] == "early-return"
+    ]
+    if merged["default"] != "all" or rules != [options]:
+        raise AssertionError("stricter baseline settings were lost")
+    listing = json.loads(check(root, sys.executable, launcher, "linters", "--json", env=env))
+    enabled = {linter["name"] for linter in listing["Enabled"]}
+    if not {"asciicheck", "stmtlint", "gocritic"} <= enabled:
+        raise AssertionError("golangci-lint did not enable the requested linters")
+    options["disabled"] = True
+    path.write_text(json.dumps({"config": config}))
+    rejected = subprocess.run(cmd, cwd=root, env=env, text=True, capture_output=True, timeout=30)
+    if rejected.returncode == 0 or "required revive rule disabled" not in rejected.stderr:
+        raise AssertionError("a duplicate rule weakened the release baseline")
+    path.unlink()
+
+
+def check_build_targets(root, env):
+    module = root / "targets"
+    module.mkdir()
+    (module / "go.mod").write_text("module example.com/targets\n\ngo 1.26\n")
+    targets = (("linux", "arm64"), ("linux", "amd64"), ("windows", "amd64"))
+    source = """package main
+
+func main() {
+	values := map[int]int{}
+	if value, ok := values[0]; ok {
+		println(value)
+	}
+}
+"""
+    for goos, arch in targets:
+        (module / f"main_{goos}_{arch}.go").write_text(source)
+    report = module / "issues.json"
+    for goos, arch in targets:
+        target_env = dict(env, GOOS=goos, GOARCH=arch, CGO_ENABLED="0")
+        check(
+            module,
+            sys.executable,
+            str(Path(install.__file__).resolve()),
+            "run",
+            "--enable-only=stmtlint",
+            "--output.json.path",
+            str(report),
+            ".",
+            env=target_env,
+            status=1,
+        )
+        issues = json.loads(report.read_text())["Issues"]
+        flagged = {Path(issue["Pos"]["Filename"]).name for issue in issues}
+        linters = {issue["FromLinter"] for issue in issues}
+        if flagged != {f"main_{goos}_{arch}.go"} or linters != {"stmtlint"}:
+            raise AssertionError(f"{goos}/{arch} selected unexpected findings: {issues}")
+        executable = module / "target.bin"
+        check(module, "go", "build", "-o", str(executable), ".", env=target_env)
+        info = check(module, "go", "version", "-m", str(executable), env=env)
+        if f"GOOS={goos}" not in info or f"GOARCH={arch}" not in info:
+            raise AssertionError(f"build has the wrong target: {info}")
 
 
 def exercise(archive, temp):
@@ -111,13 +217,19 @@ func Number(s string) error {
                 raise
     write_manifest({archive.name: checksum})
     with install.selected(root) as bundle:
+        go_bin = Path(check(root, "go", "env", "GOROOT").strip()) / "bin"
         env = dict(
             os.environ,
+            PATH=str(go_bin) + os.pathsep + os.environ["PATH"],
             GOWORK="off",
             GOPROXY="off",
             GOMODCACHE=str(temp / "empty-mod-cache"),
+            GOCACHE=str(temp / "go-build-cache"),
             GOLANGCI_LINT_CACHE=str(temp / "lint-cache"),
         )
+        settings = json.loads(check(root, "go", "env", "-json", "GOMODCACHE", "GOPROXY", env=env))
+        if settings != {key: env[key] for key in settings}:
+            raise AssertionError("Go did not select the offline consumer environment")
         launcher = str(bundle / "run.py")
         report = root / "results.json"
         check(
@@ -135,6 +247,9 @@ func Number(s string) error {
         for name, text in [("stmtlint", "headerinit:"), ("gocritic", "ruleguard:")]:
             if not any(i["FromLinter"] == name and text in i["Text"] for i in findings):
                 raise AssertionError(f"{name} missing from {findings}")
+        marked_diagnostics(root, launcher, env)
+        rule_overrides(root, launcher, env)
+        check_build_targets(root, env)
         overlay = {
             "config": {
                 "linters": {

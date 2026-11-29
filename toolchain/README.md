@@ -2,7 +2,7 @@
 
 ## Overview
 
-Each release packages two native commands, the baseline configuration, and the ruleguard source. The golangci-lint executable includes the stmtlint module plugin. The standalone stmtlint command applies its suggested fixes. The same release supports local make targets and the public GitHub Action on Linux amd64 and macOS arm64.
+Each release packages two native commands, the baseline configuration, and the ruleguard source. The golangci-lint executable includes the stmtlint module plugin. The standalone stmtlint command applies its suggested fixes. The same release supports local make targets and the public GitHub Action on Linux amd64, Linux arm64 (including 64-bit Raspberry Pi OS), and macOS arm64.
 
 ## Configuration
 
@@ -44,6 +44,18 @@ python3 tools/install-lint.py effective-config
 python3 tools/install-lint.py stmtlint -fix ./...
 ```
 
+The installer selects the executable for the host. Set Go's target environment to analyze a
+different platform. For example, from amd64, lint and build pure Go code for a 64-bit Pi:
+
+```sh
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 python3 tools/install-lint.py run ./...
+GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build ./...
+```
+
+Run each OS/architecture and tag combination separately. Cross-target cgo analysis requires
+`CGO_ENABLED=1`, a target C compiler in `CC`, and the target headers and libraries. Running
+a target executable or its tests requires compatible hardware or emulation.
+
 In GitHub Actions, check out the consumer and set up its Go toolchain. Use the root action from this repository at a full commit SHA. It installs the version in the consumer's lock file. Give the step an ID such as `lint` and use its `executable` output as the lint command, or invoke the project's normal make target. Public downloads require no access token.
 
 ## Build and test
@@ -55,7 +67,7 @@ python3 toolchain/build.py --tag toolchain-v0.0.0 --out dist
 python3 toolchain/test_release.py dist/toolchain-v0.0.0-darwin-arm64.tar.gz
 ```
 
-Linux builds produce a `linux-amd64` archive. The consumer test installs the archive, runs both linters and the standalone fixer, checks exclusions in a nested module, and exercises fresh and cached installs.
+Native Linux builds produce `linux-amd64` and `linux-arm64` archives. The release suite checks lint diagnostics in target-specific Go files and the platform metadata of cross-built binaries. The consumer test installs the archive, runs both linters and the standalone fixer, checks exclusions in a nested module, and exercises fresh and cached installs.
 
 ## Operations and security
 

@@ -33,6 +33,10 @@ def verify_build(path, goos, arch):
     settings = {row[1] for row in records if row[0] == "build"}
     if not {f"GOOS={goos}", f"GOARCH={arch}", "CGO_ENABLED=1", "-trimpath=true"} <= settings:
         raise ValueError(f"{path.name} has unexpected build settings")
+    for index, row in enumerate(records[:-1]):
+        if row[:2] == ["dep", "golang.org/x/tools"] and records[index + 1][0] == "=>":
+            return records[index + 1][1:3]
+    raise ValueError(f"{path.name} omits the x/tools replacement")
 
 
 def archive(directory, dest, epoch):
@@ -124,8 +128,10 @@ def main():
             check=True,
             timeout=600,
         )
-        for name in ("golangci-lint", "stmtlint"):
-            verify_build(stage / name, host_os, host_arch)
+        lint_tools = verify_build(stage / "golangci-lint", host_os, host_arch)
+        fixer_tools = verify_build(stage / "stmtlint", host_os, host_arch)
+        if lint_tools != fixer_tools:
+            raise ValueError("the linter and fixer contain different x/tools revisions")
         for name in ("baseline.json", "rules.go", "run.py"):
             shutil.copyfile(HERE / name, stage / name)
         shutil.copyfile(ROOT / "LICENSE", stage / "LICENSE")

@@ -43,9 +43,9 @@ def main(tag, dist):
     if not TAG.fullmatch(tag):
         raise ValueError("invalid toolchain release tag")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True, timeout=10).strip()
-    assets = {f"{tag}-{p}.tar.gz" for p in ("darwin-arm64", "linux-amd64")}
+    assets = {f"{tag}-{p}.tar.gz" for p in ("darwin-arm64", "linux-amd64", "linux-arm64")}
     if {p.name for p in dist.iterdir()} != assets:
-        raise ValueError("expected precisely the two tested platform archives")
+        raise ValueError(f"platform archives must match {sorted(assets)}")
     checksums = {name: sha256(dist / name) for name in sorted(assets)}
     manifest = {
         "version": tag,
