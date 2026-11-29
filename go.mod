@@ -107,6 +107,7 @@ require (
 	github.com/nishanths/predeclared v0.3.1
 	github.com/nunnatsa/ginkgolinter v0.24.0
 	github.com/pelletier/go-toml/v2 v2.4.3
+	github.com/quasilyte/go-ruleguard v0.4.5
 	github.com/quasilyte/go-ruleguard/dsl v0.3.23
 	github.com/raeperd/recvcheck v0.3.2
 	github.com/rogpeppe/go-internal v1.16.0
@@ -214,7 +215,6 @@ require (
 	github.com/prometheus/client_model v0.2.0 // indirect
 	github.com/prometheus/common v0.32.1 // indirect
 	github.com/prometheus/procfs v0.7.3 // indirect
-	github.com/quasilyte/go-ruleguard v0.4.5 // indirect
 	github.com/quasilyte/gogrep v0.5.0 // indirect
 	github.com/quasilyte/regex/syntax v0.0.0-20210819130434-b3f0c404a727 // indirect
 	github.com/quasilyte/stdinfo v0.0.0-20220114132959-f7386bf02567 // indirect
@@ -241,3 +241,5 @@ require (
 )
 
 replace golang.org/x/tools v0.53.0 => github.com/ashtonian/go-tools v0.0.0-20261129000325-b7d015f825e3
+
+replace github.com/go-critic/go-critic v0.15.0 => github.com/ashtonian/go-critic v0.15.1-0.20261129072539-c3d9826e62ac

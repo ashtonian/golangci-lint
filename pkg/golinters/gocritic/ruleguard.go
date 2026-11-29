@@ -26,10 +26,12 @@ type ruleguardCheck struct {
 }
 
 func newRuleguardCheck(info *linter.CheckerInfo, ctx *linter.Context) *ruleguardCheck {
-	return &ruleguardCheck{
-		info: info, ctx: ctx,
-		load: sync.OnceValues(func() (*linter.Checker, error) { return linter.NewChecker(ctx, info) }),
+	load := func() (*linter.Checker, error) {
+		checker, err := buildRuleguard(ctx, info)
+		return checker, err
 	}
+	check := &ruleguardCheck{info: info, ctx: ctx, load: sync.OnceValues(load)}
+	return check
 }
 
 func (r *ruleguardCheck) report(pass *analysis.Pass, f *ast.File, check *linter.Checker) {

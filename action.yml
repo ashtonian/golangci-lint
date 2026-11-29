@@ -1,0 +1,13 @@
+name: Install lint toolchain
+description: Verify and install the lint release pinned by the checked-out project.
+runs:
+  using: composite
+  steps:
+    - name: Install pinned lint release
+      shell: bash
+      env:
+        TOOLCHAIN_ACTION: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        python3 "$TOOLCHAIN_ACTION/toolchain/install.py" install
+        echo "$TOOLCHAIN_ACTION/toolchain/bin" >> "$GITHUB_PATH"

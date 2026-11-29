@@ -1,0 +1,110 @@
+{
+  "version": "2",
+  "linters": {
+    "default": "standard",
+    "enable": [
+      "bodyclose",
+      "noctx",
+      "rowserrcheck",
+      "sqlclosecheck",
+      "errorlint",
+      "contextcheck",
+      "usetesting",
+      "testifylint",
+      "gochecknoinits",
+      "gochecknoglobals",
+      "depguard",
+      "sloglint",
+      "revive",
+      "gocritic",
+      "stmtlint"
+    ],
+    "settings": {
+      "custom": {
+        "stmtlint": {
+          "type": "module",
+          "description": "Go statement readability rules",
+          "settings": {
+            "disable": []
+          }
+        }
+      },
+      "depguard": {
+        "rules": {
+          "logging": {
+            "files": [
+              "$all"
+            ],
+            "deny": [
+              {
+                "pkg": "github.com/sirupsen/logrus",
+                "desc": "use log/slog"
+              },
+              {
+                "pkg": "go.uber.org/zap",
+                "desc": "use log/slog"
+              },
+              {
+                "pkg": "github.com/rs/zerolog",
+                "desc": "use log/slog"
+              },
+              {
+                "pkg": "log$",
+                "desc": "use log/slog"
+              }
+            ]
+          }
+        }
+      },
+      "sloglint": {
+        "attr-only": true,
+        "no-global": "all",
+        "context": "scope",
+        "static-msg": true,
+        "msg-style": "lowercased",
+        "key-naming-case": "snake"
+      },
+      "revive": {
+        "rules": [
+          {
+            "name": "early-return"
+          },
+          {
+            "name": "indent-error-flow"
+          },
+          {
+            "name": "superfluous-else"
+          },
+          {
+            "name": "error-strings"
+          }
+        ]
+      },
+      "gocritic": {
+        "enabled-checks": [
+          "ruleguard"
+        ],
+        "settings": {
+          "ruleguard": {
+            "rules": "${bundle}/rules.go",
+            "failOn": "all"
+          }
+        }
+      }
+    }
+  },
+  "formatters": {
+    "enable": [
+      "gofmt",
+      "goimports"
+    ]
+  },
+  "issues": {
+    "max-issues-per-linter": 0,
+    "max-same-issues": 0,
+    "uniq-by-line": false
+  },
+  "run": {
+    "relative-path-mode": "cfg"
+  }
+}
