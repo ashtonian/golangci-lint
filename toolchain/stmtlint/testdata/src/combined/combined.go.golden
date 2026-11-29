@@ -1,0 +1,205 @@
+package combined
+
+import (
+	"errors"
+	"fmt"
+)
+
+var errX = errors.New("x")
+
+func a() error              { return nil }
+func b() error              { return nil }
+func ok() bool              { return true }
+func size() int             { return 0 }
+func measure() (int, error) { return 0, nil }
+
+// Each fix alone declares err; together they declare it once and assign it after.
+func chain() error {
+	err := a() // want "init clause in if header"
+	if err != nil {
+		return err
+	}
+	err = b() // want "init clause in if header"
+	if err != nil {
+		return err
+	}
+	err = b() // want "call in if condition"
+	if err != nil {
+		return errX
+	}
+	return nil
+}
+
+// A later declaration in the block reuses the hoisted variable.
+func laterMixed() (int, error) {
+	err := a() // want "init clause in if header"
+	if err != nil {
+		return 0, err
+	}
+	n, err := measure()
+	return n, err
+}
+
+func laterAll() error {
+	err := a() // want "init clause in if header"
+	if err != nil {
+		return err
+	}
+	err = b()
+	return err
+}
+
+// A nested statement after the planned err assigns it.
+func nestedAfter(xs []int) error {
+	err := a() // want "init clause in if header"
+	if err != nil {
+		return err
+	}
+	for range xs {
+		err = b() // want "init clause in if header"
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Inside the statement whose err is still read afterwards, nothing assigns it: the inner
+// clause's err moves under a name of its own.
+func nestedInside() error {
+	err := a() // want "init clause in if header"
+	if err != nil {
+		e := b() // want "init clause in if header"
+		if e != nil {
+			return e
+		}
+		return err
+	}
+	return nil
+}
+
+// A return in a nested block assigns the planned err rather than declaring another.
+func wrapNested() error {
+	err := a() // want "init clause in if header"
+	if err != nil {
+		return err
+	}
+	if ok() {
+		err = fmt.Errorf("wrapped") // want "return of a call result"
+		return err
+	}
+	return nil
+}
+
+// The block's own err is dead after the first check, so the condition's call assigns it.
+func blockErr() error {
+	n, err := measure()
+	if err != nil {
+		return err
+	}
+	_ = n
+	err = b() // want "call in if condition"
+	if err != nil {
+		return errX
+	}
+	return nil
+}
+
+type Op func() int
+
+// The inner return moves with the literal; it is fixed on the next run.
+func makeOp() Op {
+	op := func() int { // want "return of a function literal"
+		return size() + 1 // want "return of a computed value"
+	}
+	return op
+}
+
+func labeled() int {
+	n := size() // want "init clause in switch header"
+L:
+	switch n {
+	case 0:
+		break L
+	}
+	return 0
+}
+
+type sized struct{ n int }
+
+func (s *sized) Size() int { return s.n }
+
+func guardWithInit(m map[string]*sized, k string) bool {
+	v, found := m[k]
+	matched := found && v.Size() > 0
+	if matched { // want "init clause in if header" "call in if condition"
+		return true
+	}
+	return false
+}
+
+type bounded struct{ n int }
+
+func (b *bounded) Bound() int { return b.n }
+
+func pick(n int) int { return n }
+
+// The renamed variable sits in the condition work, which moves with the new name, and in a
+// nested clause, which the next run moves.
+func renameWithWork(b *bounded) string {
+	got := "label"
+	bound := b.Bound()
+	matched := bound > 0 && pick(bound) > 1
+	if matched { // want "init clause in if header" "call in if condition"
+		if v := pick(bound); v > 2 { // want "init clause in if header"
+			return "high"
+		}
+		return "low"
+	}
+	return got
+}
+
+// The outer got moves under a fresh name, so the nested clause can't assign it: past the
+// rename, got is the function's string, which a nested got would hide, so the nested clause
+// takes a name of its own too.
+func renameThenNested(b *bounded) string {
+	got := "label"
+	bound := b.Bound() // want "init clause in if header"
+	if bound > 0 {
+		n := b.Bound() + 1 // want "init clause in if header"
+		if n > 1 {
+			return "high"
+		}
+		return "low"
+	}
+	return got
+}
+
+// An err a moved clause declares is assigned only where vet's shadow stays quiet. The
+// else-if's err stays nested, in an else block of its own, below the moved one's last read,
+// so the return after it names its error instead of assigning it.
+func parseEach(fields []string) ([]int, error) {
+	var out []int
+	for _, f := range fields {
+		n, err := measure() // want "init clause in if header"
+		if err == nil {
+			if n == 0 {
+				err = fmt.Errorf("zero: %s", f) // want "return of a call result"
+				return nil, err
+			}
+			out = append(out, n)
+		} else {
+			m, err := measure()
+			if err == nil { // want "init clause in if header"
+				out = append(out, m)
+			} else {
+				return nil, err
+			}
+		}
+		if len(out) > 3 {
+			tooManyErr := fmt.Errorf("too many: %s", f) // want "return of a call result"
+			return nil, tooManyErr
+		}
+	}
+	return out, nil
+}

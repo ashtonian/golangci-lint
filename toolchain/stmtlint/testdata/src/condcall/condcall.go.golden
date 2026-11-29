@@ -1,0 +1,512 @@
+package condcall
+
+import (
+	"errors"
+	"fmt"
+	"reflect"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+var errX = errors.New("x")
+
+type Kind int
+
+type node struct{ size int }
+
+func (n *node) Kind() Kind { return 0 }
+func (n *node) Size() int  { return n.size }
+
+func name() string    { return "" }
+func a() int          { return 0 }
+func b() int          { return 0 }
+func ok() bool        { return true }
+func count() int      { return 0 }
+func validate() error { return nil }
+
+func since(start time.Time, timeout time.Duration) bool {
+	elapsed := time.Since(start) // want "call in if condition"
+	if elapsed > timeout {
+		return true
+	}
+	return false
+}
+
+func allowed(err error, xs []int, n int32) bool {
+	if errors.Is(err, errX) || len(xs) == 0 || cap(xs) > 3 || int64(n) > 0 {
+		return true
+	}
+	return false
+}
+
+func shortCircuit(x *node) bool {
+	matched := x != nil && x.Size() > 0 // want "call in if condition"
+	if matched {
+		return true
+	}
+	return false
+}
+
+func order() bool {
+	matched := ok() == (count() > 0) // want "call in if condition"
+	if matched {
+		return true
+	}
+	return false
+}
+
+func nested() bool {
+	s := name()
+	if strings.HasPrefix(s, "x") { // want "call in if condition"
+		return true
+	}
+	return false
+}
+
+func tag(n *node) int {
+	kind := n.Kind() // want "call in switch tag"
+	switch kind {
+	case 1:
+		return 1
+	}
+	return 0
+}
+
+func receive(done chan bool) bool {
+	matched := <-done // want "channel receive in if condition"
+	if matched {
+		return true
+	}
+	return false
+}
+
+func errCall() error {
+	err := validate() // want "call in if condition"
+	if err != nil {
+		return errX
+	}
+	return nil
+}
+
+func errTaken() error {
+	err := validate()
+	validateErr := validate() // want "call in if condition"
+	if validateErr != nil {
+		return err
+	}
+	return nil
+}
+
+func elseIf(n int) int {
+	if n > 0 {
+		return 1
+	} else if count() > 0 { // want "call in if condition"
+		return 2
+	}
+	return 0
+}
+
+func withInit() int {
+	if n := 1; count() > n { // want "call in if condition"
+		return n
+	}
+	return 0
+}
+
+func two() bool {
+	n := a()
+	if n > b() { // want "call in if condition" "call in if condition"
+		return true
+	}
+	return false
+}
+
+// The compiler evaluates a call on constants: it is no work.
+func constantCall(x int) bool {
+	if x > min(3, 4) {
+		return true
+	}
+	return false
+}
+
+// A condition whose call runs only sometimes moves whole; one block reuses its name once
+// the earlier value is dead.
+func twoGuards(x, y *node) int {
+	matched := a() > 0 && x.Size() > 1 // want "call in if condition" "call in if condition"
+	if matched {
+		return 1
+	}
+	matched = y != nil && y.Size() > 0 // want "call in if condition"
+	if matched {
+		return 2
+	}
+	return 0
+}
+
+func guardedSwitch(x *node) int {
+	matched := x != nil && x.Size() > 0 // want "call in switch tag"
+	switch matched {
+	case true:
+		return 1
+	}
+	return 0
+}
+
+func liveName(m map[string]int, x *node) bool {
+	matched := m["k"] > 0
+	cond := x != nil && x.Size() > 0 // want "call in if condition"
+	if cond {
+		return matched
+	}
+	return !matched
+}
+
+func guardedElseIf(x *node, n int) int {
+	if n > 0 {
+		return 1
+	} else {
+		matched := x != nil && x.Size() > 0
+		if matched { // want "call in if condition: assign it to a variable on its own line before the if$"
+			return 2
+		}
+	}
+	return 0
+}
+
+func deadSourceName(x *node) bool {
+	matched := a() > 0
+	_ = matched
+	cond := x != nil && x.Size() > 0 // want "call in if condition"
+	if cond {
+		return true
+	}
+	return false
+}
+
+func pickKind(x *node, n int) Kind { return 0 }
+
+func kindSwitch(x *node) int {
+	labels := map[bool]string{true: "sized"}
+	label := labels[x != nil && x.Size() > 0] // want "call in switch tag"
+	switch label {
+	case "sized":
+		return 1
+	}
+	matched := pickKind(x, len("k")) == 1 || x.Size() > 0 // want "call in switch tag" "call in switch tag"
+	switch matched {
+	case true:
+		return 2
+	}
+	return 0
+}
+
+type locked struct {
+	mu sync.Mutex
+	n  int
+}
+
+// Receiving a value that holds a lock into a variable copies the lock, so the receive stays,
+// and a condition with a call after it moves whole.
+func receiveLocked(ch chan locked) bool {
+	if (<-ch).n > 0 {
+		return true
+	}
+	matched := (<-ch).n > count() // want "call in if condition"
+	if matched {
+		return true
+	}
+	return false
+}
+
+type tracer struct{ traceCtx doner }
+
+type doner interface{ Err() error }
+
+// Err says nothing of its own, and err is still read afterwards: the error takes its
+// receiver's name.
+func traceDone(ctx doner, t *tracer) error {
+	err := validate()
+	ctxErr := ctx.Err() // want "call in if condition"
+	if ctxErr != nil {
+		return err
+	}
+	traceCtxErr := t.traceCtx.Err() // want "call in if condition"
+	if traceCtxErr != nil {
+		return err
+	}
+	return err
+}
+
+type gauge struct{ v int }
+
+func (g *gauge) Load() int { return g.v }
+
+type driver struct{ closes gauge }
+
+type addrer struct{ a string }
+
+func (x addrer) Addr() string { return x.a }
+
+type buffer struct{ n int }
+
+func (b buffer) Len() int { return b.n }
+
+// A method whose own name gives no free name names its result after its receiver: a field
+// receiver by its own name, and any receiver qualified by the method's noun.
+func receivers(d *driver, second addrer, zero buffer, addr string) bool {
+	closes := d.closes.Load() // want "call in if condition"
+	if closes != 1 {
+		return false
+	}
+	secondAddr := second.Addr() // want "call in if condition"
+	if addr != secondAddr {
+		return false
+	}
+	zeroLen := zero.Len() // want "call in if condition"
+	if zeroLen != 0 {
+		return false
+	}
+	return true
+}
+
+// recover's result is r; a time.Time whose t is taken is ts.
+func mustPanic(f func()) (panicked bool) {
+	defer func() {
+		r := recover() // want "call in if condition"
+		if r != nil {
+			panicked = true
+		}
+	}()
+	f()
+	return false
+}
+
+func onTime(t, sched time.Time) bool {
+	ts := sched.Add(time.Second)
+	if !t.Equal(ts) { // want "call in if condition"
+		return false
+	}
+	return true
+}
+
+// A predicate that stays runs before the call, so the condition moves whole; len and a
+// conversion only compute from their operands, so the call moves alone.
+func pureFirst(xs []int, w int32, x *node) bool {
+	matched := ok() == (a() > 0) // want "call in if condition"
+	if matched {
+		return true
+	}
+	n := a() // want "call in if condition"
+	if len(xs) != n {
+		return true
+	}
+	size := x.Size() // want "call in if condition"
+	if int64(w) > int64(size) {
+		return true
+	}
+	return false
+}
+
+type query map[string][]string
+
+func (q query) Get(key string) string { return "" }
+
+type header map[string][]string
+
+func (h header) Get(key string) string { return "" }
+
+const keyTenant = "tenant"
+
+// A lookup is named after its constant key.
+func lookups(q query, h header) bool {
+	codeChallenge := q.Get("code_challenge") // want "call in if condition"
+	if codeChallenge != "S256" {
+		return false
+	}
+	contentType := h.Get("Content-Type") // want "call in if condition"
+	if contentType != "application/json" {
+		return false
+	}
+	tenant := q.Get(keyTenant) // want "call in if condition"
+	if tenant == "" {
+		return false
+	}
+	return true
+}
+
+type pool struct{ used int }
+
+func (p *pool) inUse() int    { return p.used }
+func (p *pool) InFlight() int { return p.used }
+
+// A plural local's count, and a getter for a state the receiver is in.
+func counters(calls *atomic.Int64, refusals func() int, sp *pool) bool {
+	callCount := calls.Load() // want "call in if condition"
+	if callCount != 1 {
+		return false
+	}
+	refusalCount := refusals() // want "call in if condition"
+	if refusalCount != 2 {
+		return false
+	}
+	inUse := sp.inUse() // want "call in if condition"
+	if inUse != 0 {
+		return false
+	}
+	inFlight := sp.InFlight() // want "call in if condition"
+	if inFlight != 0 {
+		return false
+	}
+	return true
+}
+
+func loc(node string, n int) string { return node }
+
+// The other side of a check with got is want, through an operator or got's own method; a
+// formatting call is named after what it formats; reflect.ValueOf's result is rv.
+func checks(got string, at, sched time.Time, expected int, x any) bool {
+	want := loc("n1", 1) // want "call in if condition"
+	if got != want {
+		return false
+	}
+	t := sched.Add(time.Second)
+	if !at.Equal(t) { // want "call in if condition"
+		return false
+	}
+	want = fmt.Sprint(expected) // want "call in if condition"
+	if got != want {
+		return false
+	}
+	rv := reflect.ValueOf(x)
+	if rv.IsZero() { // want "call in if condition"
+		return false
+	}
+	return true
+}
+
+func gotTime(got, sched time.Time) bool {
+	want := sched.Add(time.Second)
+	if !got.Equal(want) { // want "call in if condition"
+		return false
+	}
+	return true
+}
+
+type meter struct{ count, total atomic.Int64 }
+
+// A second reading of the same value assigns the variable the first declared, once nothing
+// reads the earlier value.
+func rereads(m *meter) bool {
+	n := m.count.Load() // want "call in if condition"
+	if n != 1 {
+		return false
+	}
+	m.count.Add(1)
+	n = m.count.Load() // want "call in if condition"
+	if n != 2 {
+		return false
+	}
+	return true
+}
+
+func rereadSource(m *meter) bool {
+	total := m.total.Load()
+	if total != 0 {
+		return false
+	}
+	m.total.Add(1)
+	total = m.total.Load() // want "call in if condition"
+	if total != 1 {
+		return false
+	}
+	return true
+}
+
+// A variable the statement reads, one holding another expression's value, and one a pointer
+// reaches each keep their value, so the reading takes a name of its own.
+func rereadLive(m *meter) bool {
+	total := m.total.Load()
+	m.total.Add(1)
+	n := m.total.Load() // want "call in if condition"
+	if n != total+1 {
+		return false
+	}
+	return true
+}
+
+func rereadOther(m *meter) bool {
+	total := m.count.Load()
+	if total != 0 {
+		return false
+	}
+	n := m.total.Load() // want "call in if condition"
+	if n != 1 {
+		return false
+	}
+	return true
+}
+
+func rereadAddressed(m *meter) int64 {
+	total := m.total.Load()
+	p := &total
+	m.total.Add(1)
+	n := m.total.Load() // want "call in if condition"
+	if n != 1 {
+		return 0
+	}
+	return *p
+}
+
+// got is the side of each check against want, whatever the check reads.
+func rereadGot(want int, f func(int) int) bool {
+	got := f(1) // want "call in if condition"
+	if got != want {
+		return false
+	}
+	got = f(2) // want "call in if condition"
+	if got != want {
+		return false
+	}
+	return true
+}
+
+// A name built on a camel-cased one keeps its casing.
+func casing(inFlightCalls *atomic.Int64, label string, selfGenerated int) bool {
+	inFlightCallCount := inFlightCalls.Load() // want "call in if condition"
+	if inFlightCallCount != 0 {
+		return false
+	}
+	selfGeneratedText := fmt.Sprint(selfGenerated) // want "call in if condition"
+	if label != selfGeneratedText {
+		return false
+	}
+	return true
+}
+
+type SQLiteStore struct{}
+
+func NewSQLiteStore() *SQLiteStore { return &SQLiteStore{} }
+
+// A word whose capitals the camel-case split would break apart, like SQLite, lowers whole.
+func storeMissing() bool {
+	sqliteStore := NewSQLiteStore() // want "call in if condition"
+	if sqliteStore == nil {
+		return true
+	}
+	return false
+}
+
+type OAuth2Config struct{}
+
+func NewOAuth2Config() *OAuth2Config { return &OAuth2Config{} }
+
+// The digits after such a word stay with it.
+func configMissing() bool {
+	oauth2Config := NewOAuth2Config() // want "call in if condition"
+	if oauth2Config == nil {
+		return true
+	}
+	return false
+}

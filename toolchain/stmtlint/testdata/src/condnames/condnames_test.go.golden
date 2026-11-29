@@ -1,0 +1,25 @@
+package condnames
+
+import "testing"
+
+// A condition whose branch reports a test failure is unexpected,
+func TestCount(t *testing.T) {
+	err := probeErr()
+	unexpected := err != nil || hits() != 1 // want "call in if condition"
+	if unexpected {
+		t.Fatalf("hits: %v", err)
+	}
+	unexpected = hits() > 2 || hits() < 0 // want "call in if condition" "call in if condition"
+	if unexpected {
+		t.Errorf("hits out of range")
+		return
+	}
+}
+
+// one whose branch skips the test is skip,
+func TestSkipped(t *testing.T) {
+	skip := testing.Short() || hits() == 0 // want "call in if condition"
+	if skip {
+		t.Skip("short")
+	}
+}
