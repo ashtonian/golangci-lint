@@ -54,6 +54,8 @@ type runner struct {
 	prefix         string // ensure unique analyzer names
 	pkgCache       *cache.Cache
 	factKeys       map[*analysis.Analyzer]string
+	factInputs     map[*analysis.Analyzer][]*analysis.Analyzer
+	requests       map[*packages.Package][]*issueRequest
 	loadGuard      *load.Guard
 	loadMode       LoadMode
 	passToPkg      map[*analysis.Pass]*packages.Package
@@ -130,6 +132,7 @@ func (r *runner) makeAction(a *analysis.Analyzer, pkg *packages.Package,
 	act.Analyzer = a
 	act.Package = pkg
 	act.runner = r
+	act.factKey = resultKey{mode: cache.HashModeNeedAllDeps, subkey: r.factKeys[a]}
 	act.isInitialPkg = initialPkgs[pkg]
 	act.needAnalyzeSource = initialPkgs[pkg]
 	act.analysisDoneCh = make(chan struct{})
@@ -161,8 +164,8 @@ func (r *runner) buildActionFactDeps(act *action, a *analysis.Analyzer, pkg *pac
 		return
 	}
 
-	act.objectFacts = make(map[objectFactKey]analysis.Fact)
-	act.packageFacts = make(map[packageFactKey]analysis.Fact)
+	act.objectFacts = make(map[objectFactKey]*factValue)
+	act.packageFacts = make(map[packageFactKey]*factValue)
 
 	paths := slices.Sorted(maps.Keys(pkg.Imports)) // for determinism
 
@@ -239,18 +242,25 @@ func (r *runner) analyze(inputs analysisRoots) []*action {
 			dfs(imp)
 			impLp := loadingPackages[imp]
 			impLp.dependents++
+			impLp.imported = true
 			imports[impPath] = impLp
 		}
 
-		loadingPackages[pkg] = &loadingPackage{
+		lp := &loadingPackage{
 			pkg:        pkg,
 			imports:    imports,
 			isInitial:  initialPkgs[pkg],
+			fromSource: initialPkgs[pkg],
+			pkgCache:   r.pkgCache,
+			requests:   r.requests[pkg],
+			exportID:   exportFingerprint(pkg),
 			log:        r.log,
 			actions:    actionPerPkg[pkg],
 			loadGuard:  r.loadGuard,
 			dependents: 1, // self dependent
 		}
+		lp.indexImports()
+		loadingPackages[pkg] = lp
 	}
 	for _, act := range actions {
 		dfs(act.Package)

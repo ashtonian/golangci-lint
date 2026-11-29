@@ -14,7 +14,7 @@ import (
 )
 
 func saveIssuesToCache(allPkgs []*packages.Package, pkgsFromCache map[*packages.Package]bool,
-	issues linterIssues, lintCtx *linter.Context, key resultKey,
+	issues linterIssues, lintCtx *linter.Context, key resultKey, requests map[*packages.Package]*issueRequest,
 ) {
 	startedAt := time.Now()
 	perPkgIssues := make(map[*packages.Package][]EncodingIssue)
@@ -28,6 +28,12 @@ func saveIssuesToCache(allPkgs []*packages.Package, pkgsFromCache map[*packages.
 	}
 	add(issues.reported, true)
 	add(issues.diagnostics, false)
+	for _, request := range requests {
+		if request.hit {
+			add(request.issues.reported, true)
+			add(request.issues.diagnostics, false)
+		}
+	}
 
 	var savedIssuesCount int64
 
@@ -40,7 +46,15 @@ func saveIssuesToCache(allPkgs []*packages.Package, pkgsFromCache map[*packages.
 			for pkg := range pkgCh {
 				pkgIssues := perPkgIssues[pkg]
 				atomic.AddInt64(&savedIssuesCount, int64(len(pkgIssues)))
-				if err := lintCtx.PkgCache.Put(pkg, key.mode, key.subkey, pkgIssues); err != nil {
+				request := requests[pkg]
+				if request != nil && request.key != "" && !request.hit {
+					err := lintCtx.PkgCache.Put(pkg, cache.HashModeNeedOnlySelf, request.key, pkgIssues)
+					if err != nil {
+						lintCtx.Log.Infof("Saving %s issues by import inputs: %s", pkg, err)
+					}
+				}
+				err := lintCtx.PkgCache.Put(pkg, key.mode, key.subkey, pkgIssues)
+				if err != nil {
 					lintCtx.Log.Infof("Failed to save package %s issues (%d) to cache: %s", pkg, len(pkgIssues), err)
 				} else {
 					issuesCacheDebugf("Saved package %s issues (%d) to cache", pkg, len(pkgIssues))
@@ -62,11 +76,9 @@ func saveIssuesToCache(allPkgs []*packages.Package, pkgsFromCache map[*packages.
 	issuesCacheDebugf("Saved %d issues from %d packages to cache in %s", savedIssuesCount, len(allPkgs), time.Since(startedAt))
 }
 
-func loadIssuesFromCache(name string, pkgs []*packages.Package, lintCtx *linter.Context,
+func loadIssuesFromCache(pkgs []*packages.Package, lintCtx *linter.Context,
 	key resultKey,
 ) (issuesFromCache linterIssues, pkgsFromCache map[*packages.Package]bool) {
-	startedAt := time.Now()
-
 	type cacheRes struct {
 		issues  linterIssues
 		loadErr error
@@ -83,37 +95,8 @@ func loadIssuesFromCache(name string, pkgs []*packages.Package, lintCtx *linter.
 	for range workerCount {
 		wg.Go(func() {
 			for pkg := range pkgCh {
-				var pkgIssues []*EncodingIssue
-				err := lintCtx.PkgCache.Get(pkg, key.mode, key.subkey, &pkgIssues)
 				cacheRes := pkgToCacheRes[pkg]
-				cacheRes.loadErr = err
-				if err != nil {
-					continue
-				}
-				if len(pkgIssues) == 0 {
-					continue
-				}
-
-				var issues linterIssues
-				for _, issue := range pkgIssues {
-					decoded := &result.Issue{
-						FromLinter:           issue.FromLinter,
-						Text:                 issue.Text,
-						Severity:             issue.Severity,
-						Pos:                  cache.AbsolutionPosition(pkg.Module, issue.Pos),
-						LineRange:            issue.LineRange,
-						SuggestedFixes:       issue.SuggestedFixes,
-						Pkg:                  pkg,
-						ExpectNoLint:         issue.ExpectNoLint,
-						ExpectedNoLintLinter: issue.ExpectedNoLintLinter,
-					}
-					if issue.Reported {
-						issues.reported = append(issues.reported, decoded)
-					} else {
-						issues.diagnostics = append(issues.diagnostics, decoded)
-					}
-				}
-				cacheRes.issues = issues
+				cacheRes.issues, cacheRes.loadErr = loadPackageIssues(lintCtx.PkgCache, pkg, key)
 			}
 		})
 	}
@@ -124,7 +107,6 @@ func loadIssuesFromCache(name string, pkgs []*packages.Package, lintCtx *linter.
 	close(pkgCh)
 	wg.Wait()
 
-	loadedIssuesCount := 0
 	pkgsFromCache = map[*packages.Package]bool{}
 	for _, pkg := range pkgs {
 		cacheRes := pkgToCacheRes[pkg]
@@ -134,7 +116,6 @@ func loadIssuesFromCache(name string, pkgs []*packages.Package, lintCtx *linter.
 		}
 		if cacheRes.loadErr == nil {
 			count := len(cacheRes.issues.reported) + len(cacheRes.issues.diagnostics)
-			loadedIssuesCount += count
 			pkgsFromCache[pkg] = true
 			issuesFromCache.reported = append(issuesFromCache.reported, cacheRes.issues.reported...)
 			issuesFromCache.diagnostics = append(issuesFromCache.diagnostics, cacheRes.issues.diagnostics...)
@@ -143,9 +124,36 @@ func loadIssuesFromCache(name string, pkgs []*packages.Package, lintCtx *linter.
 			issuesCacheDebugf("Didn't load package %s issues from cache: %s", pkg, cacheRes.loadErr)
 		}
 	}
-	issuesCacheDebugf("%s: Loaded %d issues from cache in %s, analyzing %d/%d packages", name,
-		loadedIssuesCount, time.Since(startedAt), len(pkgs)-len(pkgsFromCache), len(pkgs))
+
 	return issuesFromCache, pkgsFromCache
+}
+
+func loadPackageIssues(c *cache.Cache, pkg *packages.Package, key resultKey) (linterIssues, error) {
+	var pkgIssues []*EncodingIssue
+	err := c.Get(pkg, key.mode, key.subkey, &pkgIssues)
+	if err != nil {
+		return linterIssues{}, err
+	}
+	var issues linterIssues
+	for _, issue := range pkgIssues {
+		decoded := &result.Issue{
+			FromLinter:           issue.FromLinter,
+			Text:                 issue.Text,
+			Severity:             issue.Severity,
+			Pos:                  cache.AbsolutionPosition(pkg.Module, issue.Pos),
+			LineRange:            issue.LineRange,
+			SuggestedFixes:       issue.SuggestedFixes,
+			Pkg:                  pkg,
+			ExpectNoLint:         issue.ExpectNoLint,
+			ExpectedNoLintLinter: issue.ExpectedNoLintLinter,
+		}
+		if issue.Reported {
+			issues.reported = append(issues.reported, decoded)
+		} else {
+			issues.diagnostics = append(issues.diagnostics, decoded)
+		}
+	}
+	return issues, nil
 }
 
 func encodeIssue(issue *result.Issue, reported bool) EncodingIssue {

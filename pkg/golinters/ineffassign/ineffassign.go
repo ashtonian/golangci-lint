@@ -16,8 +16,10 @@ func New(settings *config.IneffassignSettings) *goanalysis.Linter {
 		}
 	}
 
-	return goanalysis.
+	configured := goanalysis.
 		NewLinterFromAnalyzer(ineffassign.Analyzer).
 		WithConfig(cfg).
-		WithLoadMode(goanalysis.LoadModeSyntax)
+		WithLoadMode(goanalysis.LoadModeSyntax).
+		WithPackageLocalInputs()
+	return configured
 }

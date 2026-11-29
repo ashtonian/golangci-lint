@@ -46,6 +46,7 @@ type Linter struct {
 	loadMode                LoadMode
 	needUseOriginalPackages bool
 	packageLocal            bool
+	exportInputs            bool
 	noIssuesCache           bool
 	moduleWide              bool
 	prepareModule           func(*modfile.File) error
@@ -136,6 +137,13 @@ func (lnt *Linter) WithContextSetter(cs func(*linter.Context)) *Linter {
 // and its prerequisites must use only this package's syntax and settings.
 func (lnt *Linter) WithPackageLocalInputs() *Linter {
 	lnt.packageLocal = true
+	return lnt
+}
+
+// WithExportDataInputs declares that this analyzer and its prerequisites observe
+// imports only through compiler export data and analysis facts.
+func (lnt *Linter) WithExportDataInputs() *Linter {
+	lnt.exportInputs = true
 	return lnt
 }
 

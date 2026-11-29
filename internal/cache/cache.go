@@ -127,6 +127,12 @@ func (c *Cache) pkgActionID(pkg *packages.Package, mode HashMode) (cache.ActionI
 	return key.Sum(), nil
 }
 
+// SourceHash identifies a package and its transitive source inputs.
+func (c *Cache) SourceHash(pkg *packages.Package) (string, error) {
+	digest, err := c.packageHash(pkg, HashModeNeedAllDeps)
+	return digest, err
+}
+
 func (c *Cache) packageHash(pkg *packages.Package, mode HashMode) (string, error) {
 	results, found := c.pkgHashes.Load(pkg)
 	if found {

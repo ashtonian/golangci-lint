@@ -22,6 +22,9 @@ func TestCacheKeysSharedPrerequisite(t *testing.T) {
 	producer := NewLinterFromAnalyzer(source).WithCacheInputs(func() (string, bool) { return input, complete })
 	reader := NewLinterFromAnalyzer(consumer).WithPackageLocalInputs()
 	linters := []*Linter{producer, reader}
+	safe := exportSafeAnalyzers(linters)
+	assert.False(t, safe[consumer])
+	assert.False(t, safe[source])
 	cfg := config.NewDefault()
 
 	first, facts, err := cacheKeys(linters, cfg, LoadModeSyntax, "")

@@ -39,16 +39,19 @@ type action struct {
 	Duration    time.Duration // execution time of this step
 
 	pass         *analysis.Pass
-	objectFacts  map[objectFactKey]analysis.Fact
-	packageFacts map[packageFactKey]analysis.Fact
+	objectFacts  map[objectFactKey]*factValue
+	packageFacts map[packageFactKey]*factValue
 
 	// NOTE(ldez) custom fields.
-	runner              *runner
-	analysisDoneCh      chan struct{}
-	loadCachedFactsDone bool
-	loadCachedFactsOk   bool
-	isInitialPkg        bool
-	needAnalyzeSource   bool
+	factKey              resultKey
+	factHash             string
+	runner               *runner
+	analysisDoneCh       chan struct{}
+	loadCachedFactsDone  bool
+	loadCachedFactsOk    bool
+	retryFactsFromSource bool
+	isInitialPkg         bool
+	needAnalyzeSource    bool
 }
 
 // NOTE(ldez) no alteration.
@@ -102,8 +105,8 @@ func (act *action) analyze() {
 	// Plumb the output values of the dependencies
 	// into the inputs of this action.  Also facts.
 	inputs := make(map[*analysis.Analyzer]any)
-	act.objectFacts = make(map[objectFactKey]analysis.Fact)
-	act.packageFacts = make(map[packageFactKey]analysis.Fact)
+	act.objectFacts = make(map[objectFactKey]*factValue)
+	act.packageFacts = make(map[packageFactKey]*factValue)
 	for _, dep := range act.Deps {
 		if dep.Package == act.Package {
 			// Same package, different analysis (horizontal edge):
@@ -211,6 +214,9 @@ func (act *action) analyze() {
 	pass.ExportObjectFact = nil
 	pass.ExportPackageFact = nil
 
+	if act.Err != nil {
+		return
+	}
 	err := act.persistFactsToCache()
 	if err != nil {
 		act.runner.log.Warnf("Failed to persist facts to cache: %s", err)
@@ -229,7 +235,7 @@ func inheritFacts(act, dep *action) {
 		// (equivalently: not in the compiler export data).
 		if !exportedFrom(key.obj, dep.Package.Types) {
 			if isFactsInheritDebug {
-				factsInheritDebugf("%v: discarding %T fact from %s for %s: %s", act, fact, dep, key.obj, fact)
+				factsInheritDebugf("%v: discarding %T fact from %s for %s: %s", act, fact.value, dep, key.obj, fact.value)
 			}
 			continue
 		}
@@ -237,15 +243,15 @@ func inheritFacts(act, dep *action) {
 		// Optionally serialize/deserialize fact
 		// to verify that it works across address spaces.
 		if sanityCheck {
-			encodedFact, err := codeFact(fact)
+			encodedFact, err := codeFact(fact.value)
 			if err != nil {
 				act.runner.log.Panicf("internal error: encoding of %T fact failed in %v: %v", fact, act, err)
 			}
-			fact = encodedFact
+			fact = &factValue{value: encodedFact, digest: fact.digest}
 		}
 
 		if isFactsInheritDebug {
-			factsInheritDebugf("%v: inherited %T fact for %s: %s", act, fact, key.obj, fact)
+			factsInheritDebugf("%v: inherited %T fact for %s: %s", act, fact.value, key.obj, fact.value)
 		}
 
 		act.objectFacts[key] = fact
@@ -272,15 +278,15 @@ func inheritFacts(act, dep *action) {
 		// to verify that it works across address spaces
 		// and is deterministic.
 		if sanityCheck {
-			encodedFact, err := codeFact(fact)
+			encodedFact, err := codeFact(fact.value)
 			if err != nil {
 				act.runner.log.Panicf("internal error: encoding of %T fact failed in %v", fact, act)
 			}
-			fact = encodedFact
+			fact = &factValue{value: encodedFact, digest: fact.digest}
 		}
 
 		if isFactsInheritDebug {
-			factsInheritDebugf("%v: inherited %T fact for %s: %s", act, fact, key.pkg.Path(), fact)
+			factsInheritDebugf("%v: inherited %T fact for %s: %s", act, fact.value, key.pkg.Path(), fact.value)
 		}
 
 		act.packageFacts[key] = fact
@@ -357,7 +363,7 @@ func (act *action) ObjectFact(obj types.Object, ptr analysis.Fact) bool {
 	}
 	key := objectFactKey{obj, act.factType(ptr)}
 	if v, ok := act.objectFacts[key]; ok {
-		reflect.ValueOf(ptr).Elem().Set(reflect.ValueOf(v).Elem())
+		reflect.ValueOf(ptr).Elem().Set(reflect.ValueOf(v.value).Elem())
 		return true
 	}
 	return false
@@ -376,7 +382,7 @@ func (act *action) exportObjectFact(obj types.Object, fact analysis.Fact) {
 	}
 
 	key := objectFactKey{obj, act.factType(fact)}
-	act.objectFacts[key] = fact // clobber any existing entry
+	act.objectFacts[key] = &factValue{value: fact} // clobber any existing entry
 	if isFactsExportDebug {
 		objstr := types.ObjectString(obj, (*types.Package).Name)
 
@@ -393,7 +399,7 @@ func (act *action) exportObjectFact(obj types.Object, fact analysis.Fact) {
 func (act *action) AllObjectFacts() []analysis.ObjectFact {
 	facts := make([]analysis.ObjectFact, 0, len(act.objectFacts))
 	for k, fact := range act.objectFacts {
-		facts = append(facts, analysis.ObjectFact{Object: k.obj, Fact: fact})
+		facts = append(facts, analysis.ObjectFact{Object: k.obj, Fact: fact.value})
 	}
 	return facts
 }
@@ -409,7 +415,7 @@ func (act *action) PackageFact(pkg *types.Package, ptr analysis.Fact) bool {
 	}
 	key := packageFactKey{pkg, act.factType(ptr)}
 	if v, ok := act.packageFacts[key]; ok {
-		reflect.ValueOf(ptr).Elem().Set(reflect.ValueOf(v).Elem())
+		reflect.ValueOf(ptr).Elem().Set(reflect.ValueOf(v.value).Elem())
 		return true
 	}
 	return false
@@ -423,7 +429,7 @@ func (act *action) exportPackageFact(fact analysis.Fact) {
 	}
 
 	key := packageFactKey{act.pass.Pkg, act.factType(fact)}
-	act.packageFacts[key] = fact // clobber any existing entry
+	act.packageFacts[key] = &factValue{value: fact} // clobber any existing entry
 
 	if isFactsDebug {
 		factsDebugf("%s: package %s has fact %s\n",
@@ -448,7 +454,7 @@ func (act *action) factType(fact analysis.Fact) reflect.Type {
 func (act *action) AllPackageFacts() []analysis.PackageFact {
 	facts := make([]analysis.PackageFact, 0, len(act.packageFacts))
 	for k, fact := range act.packageFacts {
-		facts = append(facts, analysis.PackageFact{Package: k.pkg, Fact: fact})
+		facts = append(facts, analysis.PackageFact{Package: k.pkg, Fact: fact.value})
 	}
 	return facts
 }

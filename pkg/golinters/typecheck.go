@@ -7,11 +7,13 @@ import (
 )
 
 func NewTypecheck() *goanalysis.Linter {
-	return goanalysis.
+	configured := goanalysis.
 		NewLinterFromAnalyzer(&analysis.Analyzer{
 			Name: "typecheck",
 			Doc:  "Like the front-end of a Go compiler, parses and type-checks Go code",
 			Run:  goanalysis.DummyRun,
 		}).
-		WithLoadMode(goanalysis.LoadModeNone)
+		WithLoadMode(goanalysis.LoadModeNone).
+		WithExportDataInputs()
+	return configured
 }

@@ -50,12 +50,14 @@ func New(settings *config.StaticCheckSettings) *goanalysis.Linter {
 		debugf("staticcheck configuration: %#v", cfg)
 	}
 
-	return goanalysis.NewLinter(
+	configured := goanalysis.NewLinter(
 		"staticcheck",
 		"It's the set of rules from staticcheck.",
 		analyzers,
 		nil,
-	).WithLoadMode(goanalysis.LoadModeTypesInfo)
+	).WithLoadMode(goanalysis.LoadModeTypesInfo).
+		WithExportDataInputs()
+	return configured
 }
 
 func createConfig(settings *config.StaticCheckSettings) *scconfig.Config {

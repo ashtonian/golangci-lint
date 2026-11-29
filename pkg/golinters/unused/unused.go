@@ -40,14 +40,16 @@ func New(settings *config.UnusedSettings) *goanalysis.Linter {
 		},
 	}
 
-	return goanalysis.NewLinter(
+	configured := goanalysis.NewLinter(
 		linterName,
 		"Checks Go code for unused constants, variables, functions and types",
 		[]*analysis.Analyzer{analyzer},
 		nil,
 	).WithIssuesReporter(func(_ *linter.Context) []*goanalysis.Issue {
 		return resIssues
-	}).WithLoadMode(goanalysis.LoadModeTypesInfo)
+	}).WithLoadMode(goanalysis.LoadModeTypesInfo).
+		WithExportDataInputs()
+	return configured
 }
 
 func runUnused(pass *analysis.Pass, cfg *config.UnusedSettings) []*goanalysis.Issue {

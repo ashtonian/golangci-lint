@@ -3,6 +3,7 @@ package goanalysis
 import (
 	"fmt"
 	"go/token"
+	"maps"
 	"slices"
 	"strings"
 
@@ -45,7 +46,10 @@ func runAnalyzers(cfg runAnalyzersConfig, lintCtx *linter.Context, inputKey stri
 	}
 	runner.factKeys = facts
 	batch := loadLinterBatch(linters, pkgs, lintCtx, keys)
+	runner.requests = batch.requests
+	runner.factInputs = batch.factInputs
 	diags, errs, passToPkg := runner.run(batch.roots)
+	batch.collectHits(linters, pkgs)
 	issues, err := pkgerrors.BuildIssuesFromIllTypedError(errs, lintCtx)
 	if err != nil {
 		return nil, err
@@ -68,8 +72,8 @@ func runAnalyzers(cfg runAnalyzersConfig, lintCtx *linter.Context, inputKey stri
 				entry.fresh.reported = append(entry.fresh.reported, report.Issue)
 			}
 		}
-		if len(errs) == 0 && entry.hits != nil && len(entry.hits) < len(pkgs) {
-			saveIssuesToCache(pkgs, entry.hits, entry.fresh, lintCtx, keys[l])
+		if len(errs) == 0 && entry.hits != nil && len(entry.exactHits) < len(pkgs) {
+			saveIssuesToCache(pkgs, entry.exactHits, entry.fresh, lintCtx, keys[l], entry.requests)
 		}
 		issues = append(issues, entry.cached.reported...)
 		issues = append(issues, entry.fresh.reported...)
@@ -91,30 +95,54 @@ type linterIssues struct {
 }
 
 type linterEntry struct {
+	exactHits     map[*packages.Package]bool
+	requests      map[*packages.Package]*issueRequest
 	hits          map[*packages.Package]bool
 	cached, fresh linterIssues
 }
 
 type linterBatch struct {
-	entries map[string]*linterEntry
-	roots   analysisRoots
+	requests   map[*packages.Package][]*issueRequest
+	factInputs map[*analysis.Analyzer][]*analysis.Analyzer
+	entries    map[string]*linterEntry
+	roots      analysisRoots
 }
 
 func loadLinterBatch(linters []*Linter, pkgs []*packages.Package, lintCtx *linter.Context, keys map[*Linter]resultKey) linterBatch {
 	batch := linterBatch{
-		entries: make(map[string]*linterEntry),
-		roots:   analysisRoots{packages: make(map[*analysis.Analyzer][]*packages.Package)},
+		entries:    make(map[string]*linterEntry),
+		requests:   make(map[*packages.Package][]*issueRequest),
+		factInputs: make(map[*analysis.Analyzer][]*analysis.Analyzer),
+		roots:      analysisRoots{packages: make(map[*analysis.Analyzer][]*packages.Package)},
 	}
+	safe := exportSafeAnalyzers(linters)
 	for _, l := range linters {
-		entry := new(linterEntry)
+		entry := &linterEntry{requests: make(map[*packages.Package]*issueRequest)}
 		batch.entries[l.Name()] = entry
 		if l.UsesIssuesCache() && keys[l].subkey != "" {
-			entry.cached, entry.hits = loadIssuesFromCache(l.Name(), pkgs, lintCtx, keys[l])
+			entry.cached, entry.exactHits = loadIssuesFromCache(pkgs, lintCtx, keys[l])
+			entry.hits = maps.Clone(entry.exactHits)
+		}
+		eligible := l.exportInputs && keys[l].subkey != "" && l.UsesIssuesCache()
+		for _, root := range l.analyzers {
+			if !safe[root] {
+				eligible = false
+				break
+			}
+		}
+		inputs := reachableFactAnalyzers(l.analyzers)
+		if eligible {
+			for _, a := range inputs {
+				batch.factInputs[a] = reachableFactAnalyzers([]*analysis.Analyzer{a})
+			}
 		}
 		var missing []*packages.Package
 		for _, pkg := range pkgs {
 			if !entry.hits[pkg] {
 				missing = append(missing, pkg)
+				request := &issueRequest{owner: l, base: keys[l], inputs: inputs, eligible: eligible}
+				entry.requests[pkg] = request
+				batch.requests[pkg] = append(batch.requests[pkg], request)
 			}
 		}
 		for _, a := range l.analyzers {
@@ -122,6 +150,26 @@ func loadLinterBatch(linters []*Linter, pkgs []*packages.Package, lintCtx *linte
 		}
 	}
 	return batch
+}
+
+func (b *linterBatch) collectHits(linters []*Linter, pkgs []*packages.Package) {
+	for _, l := range linters {
+		e := b.entries[l.Name()]
+		if e.hits == nil {
+			continue
+		}
+		for _, pkg := range pkgs {
+			request := e.requests[pkg]
+			if request == nil || !request.hit {
+				continue
+			}
+			e.hits[pkg] = true
+			e.cached.reported = append(e.cached.reported, request.issues.reported...)
+			e.cached.diagnostics = append(e.cached.diagnostics, request.issues.diagnostics...)
+		}
+		count := len(e.cached.reported) + len(e.cached.diagnostics)
+		issuesCacheDebugf("%s: Loaded %d issues from cache, analyzing %d/%d packages", l.Name(), count, len(pkgs)-len(e.hits), len(pkgs))
+	}
 }
 
 type analysisRoots struct {

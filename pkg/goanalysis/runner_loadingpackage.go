@@ -9,6 +9,7 @@ import (
 	"go/parser"
 	"go/scanner"
 	"go/types"
+	"io"
 	"os"
 	"reflect"
 	"strings"
@@ -16,9 +17,11 @@ import (
 	"sync/atomic"
 
 	"golang.org/x/sync/errgroup"
+	"golang.org/x/tools/go/analysis"
 	"golang.org/x/tools/go/gcexportdata"
 	"golang.org/x/tools/go/packages"
 
+	"github.com/golangci/golangci-lint/v2/internal/cache"
 	"github.com/golangci/golangci-lint/v2/pkg/goanalysis/load"
 	"github.com/golangci/golangci-lint/v2/pkg/goutil"
 	"github.com/golangci/golangci-lint/v2/pkg/logutils"
@@ -33,6 +36,13 @@ type loadingPackage struct {
 	pkg         *packages.Package
 	imports     map[string]*loadingPackage
 	isInitial   bool
+	fromSource  bool
+	imported    bool
+	exportID    func() string
+	importPaths []string
+	factActions map[*analysis.Analyzer]*action
+	pkgCache    *cache.Cache
+	requests    []*issueRequest
 	log         logutils.Log
 	actions     []*action // all actions with this package
 	loadGuard   *load.Guard
@@ -71,11 +81,16 @@ func (lp *loadingPackage) analyze(ctx context.Context, cancel context.CancelFunc
 	// Save memory on unused more fields.
 	defer lp.decUse(loadMode < LoadModeWholeProgram)
 
-	if err := lp.loadWithFacts(loadMode); err != nil {
+	lp.selectActions()
+	if lp.isInitial && !lp.fromSource && !lp.imported {
+		return
+	}
+	loadErr := lp.loadWithFacts(loadMode)
+	if loadErr != nil {
 		// Note: this error is ignored when there is no facts loading (e.g. with 98% of linters).
 		// But this is not a problem because the errors are added to the package.Errors.
 		// You through an error, try to add it to actions, but there is no action annnddd it's gone!
-		werr := fmt.Errorf("failed to load package %s: %w", lp.pkg.Name, err)
+		werr := fmt.Errorf("failed to load package %s: %w", lp.pkg.Name, loadErr)
 
 		// Don't need to write error to errCh, it will be extracted and reported on another layer.
 		// Unblock depending on actions and propagate error.
@@ -86,7 +101,7 @@ func (lp *loadingPackage) analyze(ctx context.Context, cancel context.CancelFunc
 		}
 
 		if len(lp.actions) == 0 {
-			lp.log.Warnf("no action but there is an error: %v", err)
+			lp.log.Warnf("no action but there is an error: %v", loadErr)
 		}
 
 		return
@@ -116,23 +131,39 @@ func (lp *loadingPackage) analyze(ctx context.Context, cancel context.CancelFunc
 	}
 }
 
-func (lp *loadingPackage) loadFromSource(loadMode LoadMode) error {
-	pkg := lp.pkg
+type sourceMode bool
 
+const (
+	fullSource       sourceMode = false
+	factDeclarations sourceMode = true
+)
+
+func (lp *loadingPackage) parseSourceFiles(mode sourceMode) {
+	pkg := lp.pkg
 	// Many packages have few files, much fewer than there
 	// are CPU cores. Additionally, parsing each individual file is
 	// very fast. A naive parallel implementation of this loop won't
 	// be faster, and tends to be slower due to extra scheduling,
 	// bookkeeping and potentially false sharing of cache lines.
 	pkg.Syntax = make([]*ast.File, 0, len(pkg.CompiledGoFiles))
+	parseMode := parser.ParseComments
+	if mode == factDeclarations {
+		parseMode = parser.SkipObjectResolution
+	}
 	for _, file := range pkg.CompiledGoFiles {
-		f, err := parser.ParseFile(pkg.Fset, file, nil, parser.ParseComments)
+		f, err := parser.ParseFile(pkg.Fset, file, nil, parseMode)
 		if err != nil {
 			pkg.Errors = append(pkg.Errors, lp.convertError(err)...)
 			continue
 		}
 		pkg.Syntax = append(pkg.Syntax, f)
 	}
+}
+
+func (lp *loadingPackage) loadFromSource(loadMode LoadMode, mode sourceMode) error {
+	pkg := lp.pkg
+
+	lp.parseSourceFiles(mode)
 	if len(pkg.Errors) != 0 {
 		pkg.IllTyped = true
 		return nil
@@ -154,15 +185,18 @@ func (lp *loadingPackage) loadFromSource(loadMode LoadMode) error {
 
 	pkg.IllTyped = true
 
-	pkg.TypesInfo = &types.Info{
-		Types:        make(map[ast.Expr]types.TypeAndValue),
-		Instances:    make(map[*ast.Ident]types.Instance),
-		Defs:         make(map[*ast.Ident]types.Object),
-		Uses:         make(map[*ast.Ident]types.Object),
-		Implicits:    make(map[ast.Node]types.Object),
-		Selections:   make(map[*ast.SelectorExpr]*types.Selection),
-		Scopes:       make(map[ast.Node]*types.Scope),
-		FileVersions: make(map[*ast.File]string),
+	pkg.TypesInfo = nil
+	if mode == fullSource {
+		pkg.TypesInfo = &types.Info{
+			Types:        make(map[ast.Expr]types.TypeAndValue),
+			Instances:    make(map[*ast.Ident]types.Instance),
+			Defs:         make(map[*ast.Ident]types.Object),
+			Uses:         make(map[*ast.Ident]types.Object),
+			Implicits:    make(map[ast.Node]types.Object),
+			Selections:   make(map[*ast.SelectorExpr]*types.Selection),
+			Scopes:       make(map[ast.Node]*types.Scope),
+			FileVersions: make(map[*ast.File]string),
+		}
 	}
 
 	importer := func(path string) (*types.Package, error) {
@@ -197,7 +231,8 @@ func (lp *loadingPackage) loadFromSource(loadMode LoadMode) error {
 	}
 
 	tc := &types.Config{
-		Importer: importerFunc(importer),
+		IgnoreFuncBodies: mode == factDeclarations,
+		Importer:         importerFunc(importer),
 		Error: func(err error) {
 			pkg.Errors = append(pkg.Errors, lp.convertError(err)...)
 		},
@@ -245,16 +280,11 @@ func (lp *loadingPackage) loadFromExportData() error {
 		return fmt.Errorf("no export data for %q", pkg.ID)
 	}
 
-	f, err := os.Open(pkg.ExportFile)
+	f, r, err := openExportFile(pkg.ExportFile)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-
-	r, err := gcexportdata.NewReader(f)
-	if err != nil {
-		return err
-	}
 
 	view := make(map[string]*types.Package)  // view seen by gcexportdata
 	seen := make(map[*packages.Package]bool) // all visited packages
@@ -278,6 +308,20 @@ func (lp *loadingPackage) loadFromExportData() error {
 	return nil
 }
 
+// Go 1.27 and earlier return an archive. Go 1.28 returns the export payload directly.
+func openExportFile(filename string) (*os.File, io.Reader, error) {
+	f, err := os.Open(filename)
+	if err != nil {
+		return nil, nil, err
+	}
+	data, err := gcexportdata.NewReader(f)
+	if err != nil {
+		_ = f.Close()
+		return nil, nil, err
+	}
+	return f, data, nil
+}
+
 func (lp *loadingPackage) loadWithFacts(loadMode LoadMode) error {
 	pkg := lp.pkg
 
@@ -291,30 +335,25 @@ func (lp *loadingPackage) loadWithFacts(loadMode LoadMode) error {
 		return nil
 	}
 
-	if pkg.TypesInfo != nil {
-		// Already loaded package, e.g. because another not go/analysis linter required types for deps.
-		// Try load cached facts for it.
-
-		for _, act := range lp.actions {
-			if !act.loadActionCachedFacts(false) {
-				// Cached facts loading failed: analyze later the action from source.
-				act.needAnalyzeSource = true
-				if isFactsCacheDebug {
-					factsCacheDebugf("Loading of facts for already loaded %s failed, analyze it from source later", act)
-				}
-				act.markDepsForAnalyzingSource()
-			}
+	if pkg.TypesInfo == nil {
+		if !lp.fromSource {
+			err := lp.loadImportedPackageWithFacts(loadMode)
+			return err
 		}
-		return nil
+		err := lp.loadFromSource(loadMode, fullSource)
+		if err != nil {
+			return err
+		}
 	}
 
-	if lp.isInitial {
-		// No need to load cached facts: the package will be analyzed from source
-		// because it's the initial.
-		return lp.loadFromSource(loadMode)
+	for _, act := range lp.actions {
+		if act.needAnalyzeSource || act.loadActionCachedFacts(false) {
+			continue
+		}
+		act.needAnalyzeSource = true
+		act.markDepsForAnalyzingSource()
 	}
-
-	return lp.loadImportedPackageWithFacts(loadMode)
+	return nil
 }
 
 func (lp *loadingPackage) loadImportedPackageWithFacts(loadMode LoadMode) error {
@@ -334,7 +373,7 @@ func (lp *loadingPackage) loadImportedPackageWithFacts(loadMode LoadMode) error 
 
 			// Otherwise, it panics because uses already existing (from exported data) types.
 			pkg.Types = types.NewPackage(pkg.PkgPath, pkg.Name)
-			if srcErr := lp.loadFromSource(loadMode); srcErr != nil {
+			if srcErr := lp.loadFromSource(loadMode, fullSource); srcErr != nil {
 				return srcErr
 			}
 
@@ -349,63 +388,55 @@ func (lp *loadingPackage) loadImportedPackageWithFacts(loadMode LoadMode) error 
 		}
 	}
 
-	needLoadFromSource := false
+	needSource := false
+	mode := factDeclarations
 	for _, act := range lp.actions {
 		if act.loadActionCachedFacts(false) {
 			continue
 		}
-
-		// Cached facts loading failed: analyze later the action from source.
-		if isFactsCacheDebug {
-			factsCacheDebugf("Loading of facts for %s failed, analyze it from source later", act)
+		needSource = true
+		if act.retryFactsFromSource {
+			continue
 		}
-		act.needAnalyzeSource = true // can't be set in parallel
-		needLoadFromSource = true
-
+		mode = fullSource
+		act.needAnalyzeSource = true
 		act.markDepsForAnalyzingSource()
 	}
-
-	if needLoadFromSource {
-		// Cached facts loading failed: analyze later the action from source. To perform
-		// the analysis we need to load the package from source code.
-
-		// Otherwise, it panics because uses already existing (from exported data) types.
-		if loadMode >= LoadModeTypesInfo {
-			pkg.Types = types.NewPackage(pkg.PkgPath, pkg.Name)
-		}
-
-		if err := lp.loadFromSource(loadMode); err != nil {
-			return err
-		}
-
-		// As `pkg.Types` has been reassigned (pointer), the facts are related to discarded types.
-		// The fact references need to be updated to use the new types.
-		if loadMode >= LoadModeTypesInfo {
-			for _, act := range lp.actions {
-				// If the action needs an analysis from source, the existing types related to cache are not used.
-				if act.needAnalyzeSource {
-					continue
-				}
-
-				// Resets the current facts and reload them from cache with the updated types.
-				if act.loadActionCachedFacts(true) {
-					continue
-				}
-
-				// This should not happen because the facts has been already successfully loaded in the initial facts loading.
-				// But it can happen if the cache is corrupted.
-				if isFactsCacheDebug {
-					factsCacheDebugf("Reloading of facts for %s failed, analyze it from source later", act)
-				}
-				act.needAnalyzeSource = true
-				act.markDepsForAnalyzingSource()
-			}
-		}
-
+	if !needSource {
 		return nil
 	}
 
+	// Object paths describe declarations. When all facts were found on disk,
+	// rebuilding declaration types is sufficient to bind them to this package.
+	err := lp.loadFromSource(loadMode, mode)
+	if err != nil || loadMode < LoadModeTypesInfo {
+		return err
+	}
+	complete := lp.rebindFacts()
+	if complete || mode == fullSource {
+		return nil
+	}
+
+	err = lp.loadFromSource(loadMode, fullSource)
+	if err != nil {
+		return err
+	}
+	lp.rebindFacts()
 	return nil
+}
+
+// Each source load creates a new types.Package, so cached facts must be rebound.
+func (lp *loadingPackage) rebindFacts() bool {
+	complete := true
+	for _, act := range lp.actions {
+		if act.needAnalyzeSource || act.loadActionCachedFacts(true) {
+			continue
+		}
+		act.needAnalyzeSource = true
+		act.markDepsForAnalyzingSource()
+		complete = false
+	}
+	return complete
 }
 
 func (lp *loadingPackage) decUse(canClearTypes bool) {

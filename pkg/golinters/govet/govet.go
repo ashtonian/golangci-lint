@@ -164,13 +164,15 @@ func New(settings *config.GovetSettings) *goanalysis.Linter {
 		conf = settings.Settings
 	}
 
-	return goanalysis.NewLinter(
+	configured := goanalysis.NewLinter(
 		"govet",
 		"Vet examines Go source code and reports suspicious constructs. "+
 			"It is roughly the same as 'go vet' and uses its passes.",
 		analyzersFromConfig(settings),
 		conf,
-	).WithLoadMode(goanalysis.LoadModeTypesInfo)
+	).WithLoadMode(goanalysis.LoadModeTypesInfo).
+		WithExportDataInputs()
+	return configured
 }
 
 func analyzersFromConfig(settings *config.GovetSettings) []*analysis.Analyzer {

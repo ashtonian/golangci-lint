@@ -376,23 +376,95 @@ func TestCache_packageLocalSyntax(t *testing.T) {
 	bin := testshared.InstallGolangciLint(t)
 	dir := setupModule(t, map[string]string{
 		"go.mod":     "module example.com/m\ngo 1.25\n",
-		"dep/dep.go": "package dep\nconst N = 1\n",
+		"dep/dep.go": "package dep\nimport \"fmt\"\nconst N = 1\nfunc Print() { fmt.Println(N) }\n",
 		"p/p.go":     "package p\nimport \"example.com/m/dep\"\nconst Número = dep.N\n",
 	})
 	cacheDir := t.TempDir()
 	run := func() *testshared.RunnerResult {
-		return runWithCache(t, bin, cacheDir, []string{debugCache}, "--enable=asciicheck,nestif,govet", "./p")
+		return runWithCache(t, bin, cacheDir, []string{debugCache}, "--enable=asciicheck,nestif,govet,staticcheck,gocyclo", "./p")
 	}
 	run().ExpectExitCode(exitcodes.IssuesFound).ExpectOutputContains("(asciicheck)")
 	appendFile(t, filepath.Join(dir, "dep", "dep.go"), "// A comment.\n")
 	run().ExpectExitCode(exitcodes.IssuesFound).
 		ExpectOutputRegexp("asciicheck: Loaded 1 .*analyzing 0/1 packages").
 		ExpectOutputRegexp("nestif: Loaded 0 .*analyzing 0/1 packages").
-		ExpectOutputRegexp("govet: Loaded .*analyzing 1/1 packages")
+		ExpectOutputRegexp("govet: Loaded .*analyzing 0/1 packages").
+		ExpectOutputRegexp("staticcheck: Loaded .*analyzing 0/1 packages").
+		ExpectOutputRegexp("gocyclo: Loaded .*analyzing 1/1 packages")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "dep", "dep.go"), []byte("package dep\nconst M = 2\n"), 0o600))
 	run().ExpectExitCode(exitcodes.IssuesFound).ExpectOutputContains("undefined: dep.N", "(typecheck)")
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "p", "p.go"), []byte("package p\n"), 0o600))
 	run().ExpectExitCode(exitcodes.Success)
+}
+
+func TestCache_changedExport(t *testing.T) {
+	bin := testshared.InstallGolangciLint(t)
+	dir := setupModule(t, map[string]string{
+		"go.mod":       "module example.com/m\ngo 1.25\n",
+		"leaf/leaf.go": "package leaf\ntype T struct{}\nfunc (T) Call() int { return 0 }\n",
+		"api/api.go":   "package api\nimport \"example.com/m/leaf\"\ntype T = leaf.T\n",
+		"client/p.go":  "package client\nimport \"example.com/m/api\"\nfunc F(t api.T) { t.Call() }\n",
+	})
+	cacheDir := t.TempDir()
+	run := func() *testshared.RunnerResult {
+		result := runWithCache(t, bin, cacheDir, []string{debugCache}, "--enable=errcheck", "./client")
+		return result
+	}
+	first := run()
+	first.ExpectExitCode(exitcodes.Success)
+	path := filepath.Join(dir, "leaf", "leaf.go")
+	appendFile(t, path, "// ordinary edit\n")
+	same := run()
+	same.ExpectExitCode(exitcodes.Success).ExpectOutputRegexp("errcheck: Loaded .*analyzing 0/1 packages")
+	const changed = "package leaf\ntype T struct{}\nfunc (T) Call() error { return nil }\n"
+	err := os.WriteFile(path, []byte(changed), 0o600)
+	require.NoError(t, err)
+	updated := run()
+	updated.ExpectExitCode(exitcodes.IssuesFound).ExpectOutputContains("t.Call", "(errcheck)")
+}
+
+func TestCache_reexportedFacts(t *testing.T) {
+	bin := testshared.InstallGolangciLint(t)
+	const src = "package leaf\ntype T struct{}\n// Deprecated: FIRST.\nfunc (T) Old() {}\n"
+	dir := setupModule(t, map[string]string{
+		"go.mod":       "module example.com/m\ngo 1.25\n",
+		"leaf/leaf.go": src,
+		"api/api.go":   "package api\nimport \"example.com/m/leaf\"\ntype T = leaf.T\n",
+		"client/p.go":  "package client\nimport \"example.com/m/api\"\nfunc Call(t api.T) { t.Old() }\n",
+	})
+	cacheDir := t.TempDir()
+	run := func() *testshared.RunnerResult {
+		builder := testshared.NewRunnerBuilder(t).WithBinPath(bin).WithConfig(`
+version: "2"
+linters:
+  default: none
+  enable: [staticcheck]
+  settings:
+    staticcheck:
+      checks: [SA1019]
+`).WithEnviron("GOLANGCI_LINT_CACHE="+cacheDir, debugCache).WithArgs("./client")
+		result := builder.Runner().Run()
+		return result
+	}
+	first := run()
+	first.ExpectExitCode(exitcodes.IssuesFound).ExpectOutputContains("FIRST.")
+	path := filepath.Join(dir, "leaf", "leaf.go")
+	appendFile(t, path, "// unrelated\n")
+	same := run()
+	same.ExpectOutputContains("FIRST.").ExpectOutputRegexp("staticcheck: Loaded 1 .*analyzing 0/1 packages")
+
+	changed := strings.Replace(src, "FIRST", "OTHER", 1)
+	err := os.WriteFile(path, []byte(changed), 0o600)
+	require.NoError(t, err)
+	updated := run()
+	updated.ExpectOutputContains("OTHER.").ExpectOutputNotContains("FIRST.").
+		ExpectOutputRegexp("staticcheck: Loaded 0 .*analyzing 1/1 packages")
+
+	removed := strings.Replace(changed, "Deprecated:", "Ordinary:  ", 1)
+	err = os.WriteFile(path, []byte(removed), 0o600)
+	require.NoError(t, err)
+	clean := run()
+	clean.ExpectExitCode(exitcodes.Success).ExpectOutputNotContains("is deprecated")
 }
 
 func TestCache_ruleguardSource(t *testing.T) {

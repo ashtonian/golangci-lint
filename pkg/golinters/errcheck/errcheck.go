@@ -30,7 +30,7 @@ func New(settings *config.ErrcheckSettings) *goanalysis.Linter {
 		Run: goanalysis.DummyRun,
 	}
 
-	return goanalysis.
+	configured := goanalysis.
 		NewLinterFromAnalyzer(analyzer).
 		WithContextSetter(func(lintCtx *linter.Context) {
 			checker := getChecker(settings)
@@ -53,7 +53,9 @@ func New(settings *config.ErrcheckSettings) *goanalysis.Linter {
 		WithIssuesReporter(func(*linter.Context) []*goanalysis.Issue {
 			return resIssues
 		}).
-		WithLoadMode(goanalysis.LoadModeTypesInfo)
+		WithLoadMode(goanalysis.LoadModeTypesInfo).
+		WithExportDataInputs()
+	return configured
 }
 
 func runErrCheck(pass *analysis.Pass, checker *errcheck.Checker, verbose bool) []*goanalysis.Issue {

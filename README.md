@@ -17,6 +17,12 @@ From a checkout of this branch, run `go build ./cmd/golangci-lint`. The main mod
 
 When checking this checkout with `gomoddirectives` enabled, its default policy reports the x/tools replacement. To permit it explicitly, add `golang.org/x/tools` to `linters.settings.gomoddirectives.replace-allow-list`.
 
+## Incremental lint cache
+
+The default linters can reuse a package's diagnostics after a dependency edit. The package's own files and linter settings must match. For type-aware checks, each direct import's compiler export data and the analyzer facts visible through that import must also match. Changes to a method signature or a Staticcheck deprecation fact invalidate the affected checks.
+
+Adapters that read dependency source or have undeclared inputs retain their existing cache policy. An adapter can declare `WithExportDataInputs` when its analyzer and prerequisites use only compiler exports and analysis facts from imports. Syntax-only adapters that read only their own package can declare `WithPackageLocalInputs`. Both use the existing on-disk cache and its five-day unused-entry retention.
+
 ## Install `golangci-lint`
 
 - [On my machine](https://golangci-lint.run/docs/welcome/install/local);
