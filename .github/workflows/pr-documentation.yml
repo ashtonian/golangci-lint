@@ -2,6 +2,17 @@ name: Check Documentation
 
 on:
   pull_request:
+    paths:
+      - docs/**
+      - scripts/website/**
+      - jsonschema/**
+      - pkg/config/**
+      - "*.reference.yml"
+      - install.sh
+      - Makefile
+      - go.mod
+      - go.sum
+      - .github/workflows/pr-documentation.yml
 
 permissions: {}
 
@@ -31,8 +42,8 @@ jobs:
 
       - name: Setup Hugo
         run: |
-          wget -O ${{ runner.temp }}/hugo.deb https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.deb \
-          && sudo dpkg -i ${{ runner.temp }}/hugo.deb
+          wget -O "${{ runner.temp }}/hugo.deb" "https://github.com/gohugoio/hugo/releases/download/v${HUGO_VERSION}/hugo_extended_${HUGO_VERSION}_linux-amd64.deb" \
+          && sudo dpkg -i "${{ runner.temp }}/hugo.deb"
 
       - name: Build Documentation
         run: make docs_build
