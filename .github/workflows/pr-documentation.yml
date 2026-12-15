@@ -8,7 +8,6 @@ on:
       - jsonschema/**
       - pkg/config/**
       - "*.reference.yml"
-      - install.sh
       - Makefile
       - go.mod
       - go.sum
@@ -46,4 +45,7 @@ jobs:
           && sudo dpkg -i "${{ runner.temp }}/hugo.deb"
 
       - name: Build Documentation
-        run: make docs_build
+        # Render the site without packaging the upstream release's installer or schema aliases.
+        run: |
+          make website_expand_templates
+          make -C docs build
