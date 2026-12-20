@@ -461,6 +461,22 @@ func appendRows(register func(func() error)) error {
 	return duckdbErr
 }
 
+// A message part that only names the package says less than the operation after it, a
+// sentinel or a wrapped error, so it names the error last.
+func flushRows(register func(func() error)) error {
+	err := step()
+	register(func() error {
+		return fmt.Errorf("returnexpr: flush rows: %w", err) // want "return of a call result"
+	})
+	register(func() error {
+		return fmt.Errorf("returnexpr: %w", errTruncated) // want "return of a call result"
+	})
+	register(func() error {
+		return fmt.Errorf("returnexpr: %w", err) // want "return of a call result"
+	})
+	return err
+}
+
 func validateAll[T any](items []T) error { return nil }
 
 // A generic function names the error as itself.

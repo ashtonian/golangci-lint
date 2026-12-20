@@ -5,6 +5,7 @@ import (
 	"go/constant"
 	"go/token"
 	"go/types"
+	"path"
 	"strings"
 	"unicode"
 )
@@ -406,8 +407,9 @@ func initial(t types.Type) string {
 // generic function names it as itself: Cardinality[R](ctx) gives cardinalityErr. An error
 // fmt.Errorf, errors.New or errors.Join makes is named after its message
 // (constructedErrorNames), and a value of an error type after the type: &ViewError{} gives
-// viewErr. It gives none for a callee it can't name.
-func errorNames(info *types.Info, expr ast.Expr) []string {
+// viewErr. It gives none for a callee it can't name. pkg is the package the error is made
+// in, whose name a message may start with.
+func errorNames(info *types.Info, pkg *types.Package, expr ast.Expr) []string {
 	made := ast.Unparen(expr)
 	address, isAddress := made.(*ast.UnaryExpr)
 	if isAddress && address.Op == token.AND {
@@ -438,7 +440,7 @@ func errorNames(info *types.Info, expr ast.Expr) []string {
 	if inPackage {
 		path := fn.Pkg().Path()
 		if path == "fmt" || path == "errors" {
-			names := constructedErrorNames(info, fn, call)
+			names := constructedErrorNames(info, pkg, fn, call)
 			return names
 		}
 	}
@@ -491,9 +493,11 @@ func uninstantiated(info *types.Info, fun ast.Expr) ast.Expr {
 // constructedErrorNames names the error fmt.Errorf, errors.New or errors.Join makes. The
 // operations its message names come first (operationNames): "slot arena: %w" gives
 // slotArenaErr, "db down" dbDownErr. A sentinel the message wraps follows:
-// fmt.Errorf("%w: %v", ErrDeliveryFailed, err) gives deliveryFailedErr. errors.Join gives
-// joinedErr.
-func constructedErrorNames(info *types.Info, fn *types.Func, call *ast.CallExpr) []string {
+// fmt.Errorf("%w: %v", ErrDeliveryFailed, err) gives deliveryFailedErr, then what it wraps.
+// A part of the message that only names pkg comes last of all, since any of those says more
+// about the failure: in package duckdb, "duckdb: append row: %w" gives appendRowErr before
+// duckdbErr. errors.Join gives joinedErr.
+func constructedErrorNames(info *types.Info, pkg *types.Package, fn *types.Func, call *ast.CallExpr) []string {
 	name := fn.Name()
 	isJoin := name == "Join" && fn.Pkg().Path() == "errors"
 	if isJoin {
@@ -504,13 +508,17 @@ func constructedErrorNames(info *types.Info, fn *types.Func, call *ast.CallExpr)
 		return nil
 	}
 	var names []string
+	var packageNamed []string
 	format := info.Types[call.Args[0]].Value
 	isString := format != nil && format.Kind() == constant.String
 	if isString {
 		message := constant.StringVal(format)
-		operations := operationNames(message)
+		operations, packagePart := operationNames(message, pkg)
 		for _, operation := range operations {
 			names = append(names, operation+"Err")
+		}
+		if packagePart != "" {
+			packageNamed = append(packageNamed, packagePart+"Err")
 		}
 	}
 	for _, arg := range call.Args[1:] {
@@ -520,9 +528,10 @@ func constructedErrorNames(info *types.Info, fn *types.Func, call *ast.CallExpr)
 		}
 	}
 	for _, arg := range call.Args[1:] {
-		wrapped := wrappedErrorNames(info, arg)
+		wrapped := wrappedErrorNames(info, pkg, arg)
 		names = append(names, wrapped...)
 	}
+	names = append(names, packageNamed...)
 	return names
 }
 
@@ -530,7 +539,7 @@ func constructedErrorNames(info *types.Info, fn *types.Func, call *ast.CallExpr)
 // for an operation's error (createErr), which the fix can then assign in place, as
 // `err = fmt.Errorf("...: %w", err)` does, or the call that makes one (ctx.Err() gives
 // ctxErr).
-func wrappedErrorNames(info *types.Info, arg ast.Expr) []string {
+func wrappedErrorNames(info *types.Info, pkg *types.Package, arg ast.Expr) []string {
 	argType := info.TypeOf(arg)
 	if argType == nil || !implementsError(argType) {
 		return nil
@@ -551,7 +560,7 @@ func wrappedErrorNames(info *types.Info, arg ast.Expr) []string {
 	if !isCall {
 		return nil
 	}
-	names := errorNames(info, operand)
+	names := errorNames(info, pkg, operand)
 	return names
 }
 
@@ -560,23 +569,54 @@ func wrappedErrorNames(info *types.Info, arg ast.Expr) []string {
 // part before a colon names a narrower one: "duckdb: append row: %w" gives duckdb, appendRow.
 // The text after the last colon is the detail or the wrapped error. A message with no colon
 // describes the failure whole: "db down" gives dbDown. A message that starts with a format
-// verb, as "%w: expected %s", names nothing: what it wraps names the error.
-func operationNames(message string) []string {
+// verb, as "%w: expected %s", names nothing: what it wraps names the error. A part that is
+// only pkg's name (isPackagePart), as Go error strings often begin, is returned apart as
+// packagePart, for the caller to try last.
+func operationNames(message string, pkg *types.Package) (operations []string, packagePart string) {
 	parts := strings.Split(message, ":")
 	if len(parts) > 1 {
 		parts = parts[:len(parts)-1]
 	}
-	var names []string
 	for i, part := range parts {
 		name := phraseName(part)
 		if name == "" && i == 0 {
-			return nil
+			return nil, ""
 		}
-		if name != "" {
-			names = append(names, name)
+		if name == "" {
+			continue
 		}
+		fromPackage := packagePart == "" && isPackagePart(part, pkg)
+		if fromPackage {
+			packagePart = name
+			continue
+		}
+		operations = append(operations, name)
 	}
-	return names
+	return operations, packagePart
+}
+
+// isPackagePart reports whether a part of an error message says only which package it comes
+// from: pkg's name, the name of the package an external test package tests, or for a
+// command, the last element of its import path less a major version suffix (archiver for
+// package main at example.com/cmd/archiver).
+func isPackagePart(part string, pkg *types.Package) bool {
+	if pkg == nil {
+		return false
+	}
+	text := strings.TrimSpace(part)
+	name := strings.TrimSuffix(pkg.Name(), "_test")
+	if text == name {
+		return true
+	}
+	importPath := strings.TrimSuffix(pkg.Path(), "_test")
+	last := path.Base(importPath)
+	isMajor := len(last) > 1 && last[0] == 'v' && strings.Trim(last[1:], "0123456789") == ""
+	if isMajor {
+		importPath = path.Dir(importPath)
+		last = path.Base(importPath)
+	}
+	isCommandName := pkg.Name() == "main" && text == last
+	return isCommandName
 }
 
 // phraseName names what a phrase of an error message describes, as an identifier: its words

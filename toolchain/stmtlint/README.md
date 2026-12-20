@@ -194,7 +194,7 @@ type after the type (`&ViewError{}` gives `viewErr`); `errors.Join` gives `joine
 for `fmt.Errorf` and `errors.New`, the message:
 
 - the operation before its first colon, then each later part before a colon
-  (`"duckdb: append row: %w"` gives `duckdbErr`, then `appendRowErr`);
+  (`"slot arena: grow: %w"` gives `slotArenaErr`, then `growErr`);
 - a message without a colon, whole, less a parenthetical (`"db down"` gives `dbDownErr`,
   `"skipped (config not loaded)"` `skippedErr`);
 - format verbs, numbers, articles, prepositions and the words that only say it failed
@@ -213,7 +213,11 @@ for `fmt.Errorf` and `errors.New`, the message:
   error (`createErr`), or the call that makes one (`ctx.Err()` gives `ctxErr`). A
   variable read only by the return takes the wrapped value in place, as `err` would:
   `return fmt.Errorf("rule chain %s: %w", name, createErr)` becomes `createErr =
-  fmt.Errorf(…)`, then `return createErr`.
+  fmt.Errorf(…)`, then `return createErr`;
+- last of all, a part that only names the package the error is made in, as Go error
+  strings often begin: the package's name, or in a command the last element of its import
+  path less a major version suffix. In package duckdb, `"duckdb: append row: %w"` gives
+  `appendRowErr`, and `duckdbErr` only once every other name is taken.
 
 A name is free when nothing resolves it at the statement and nothing later in the block
 declares it. A candidate naming a variable that already holds a reading of the same thing
