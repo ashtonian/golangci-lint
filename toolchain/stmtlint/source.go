@@ -261,6 +261,21 @@ func (s *source) indent(pos token.Pos) (string, bool) {
 	return indent, true
 }
 
+// lineRest returns the text from pos to the end of its line, without the line break, and
+// the position after the line break, or the end of the file on its last line.
+func (s *source) lineRest(pos token.Pos) ([]byte, token.Pos) {
+	start := s.tokens.Offset(pos)
+	length := bytes.IndexByte(s.content[start:], '\n')
+	if length < 0 {
+		rest := s.content[start:]
+		end := s.tokens.Pos(len(s.content))
+		return rest, end
+	}
+	rest := s.content[start : start+length]
+	after := s.tokens.Pos(start + length + 1)
+	return rest, after
+}
+
 // hasComment reports whether a comment starts in [start, end).
 func (s *source) hasComment(start, end token.Pos) bool {
 	// The parser keeps a file's comment groups in source order.

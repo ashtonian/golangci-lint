@@ -2,7 +2,7 @@
 // stmtlint. golangci-lint's custom build imports this package for its registration alone.
 //
 // Each diagnostic's text starts with the analyzer that reports it (headerinit, condcall,
-// returnexpr), and a rule is switched off with the plugin's settings:
+// returnexpr, returnvar), and a rule is switched off with the plugin's settings:
 //
 //	linters:
 //	  settings:

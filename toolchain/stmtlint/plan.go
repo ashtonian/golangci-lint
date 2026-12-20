@@ -98,6 +98,7 @@ func (fp *filePlanner) walk(fileCur inspector.Cursor) {
 		_, isReturn := cur.Node().(*ast.ReturnStmt)
 		if isReturn {
 			fp.planReturn(cur)
+			fp.planReturnVar(cur)
 			continue
 		}
 		fp.planBranch(cur)
@@ -888,10 +889,16 @@ type laterDecl struct {
 	assign *ast.AssignStmt
 	merged map[*ast.Ident]bool
 	owner  *stmtPlan
+	// deleted is set when a fix in the group deletes the declaration, which then needs no
+	// rewrite.
+	deleted bool
 }
 
 func (ld *laterDecl) rewrite(info *types.Info) (analysis.TextEdit, bool) {
 	var none analysis.TextEdit
+	if ld.deleted {
+		return none, false
+	}
 	for _, lhs := range ld.assign.Lhs {
 		id, ok := lhs.(*ast.Ident)
 		if !ok || id.Name == "_" {
@@ -1053,6 +1060,7 @@ const (
 	declinedBlockComment     = "a /* */ comment spans lines in the else-if chain the fix would indent"
 	declinedMoved            = "it sits inside code another fix moves; run the fix again after that one"
 	declinedSplit            = "it shares its line with a block another fix splits onto lines; run the fix again after that one"
+	declinedRenamed          = "another fix declares or renames a name it reads; run the fix again after that one"
 	declinedGoto             = "a goto before the statement jumps to a label at or after it, and a declaration in front of the statement would sit between them"
 	declinedComment          = "a comment sits in the header and would be lost"
 	declinedSharedLine       = "the statement shares its line with other code"
@@ -1080,6 +1088,7 @@ const (
 	declinedAloneType        = "the value's type on a line of its own can't be worked out"
 	declinedTypeName         = "the variable needs its type written out, and this file has no name for that type here"
 	declinedLockedFirst      = "an operand before it holds a lock, so it stays in the return, and it runs first"
+	declinedVarComment       = "a comment beside the declaration has no line to move to"
 )
 
 // initDeclares returns the variables the init clause of an if or switch statement declares

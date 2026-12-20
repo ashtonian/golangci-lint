@@ -5,24 +5,50 @@ When a fix moves a short declaration out of a branch, it preserves independent v
 ## Overview
 
 stmtlint checks Go statement readability and offers fixes that preserve evaluation order and types. It is a
-`go/analysis` module with three analyzers:
+`go/analysis` module with four analyzers:
 
 | Analyzer | Reports | Fixed form |
 |---|---|---|
 | `headerinit` | An init clause in an `if` or `switch` header. A `for` loop's init clause and a type switch's binding (`switch v := x.(type)`) are exempt. | `n, err := strconv.Atoi(s)` on its own line, then `if err != nil` |
 | `condcall` | A call or channel receive in an `if` condition or `switch` tag, other than a call to a predicate (a function returning `bool`), `len`, `cap`, a conversion, or a call the compiler evaluates (`min(3, 4)`, `unsafe.Sizeof(x)`). | `elapsed := time.Since(start)`, then `if elapsed > timeout`; under `&&` or `\|\|`, `matched := x != nil && x.Size() > 0`, then `if matched` |
 | `returnexpr` | A returned operand other than a name (variable, constant, `nil`, function), a field read through names, the variable a name points to (`*p`, `*x.p`), a basic literal, an empty composite literal (`T{}`), a constant expression (`1 << 12`, `5 * time.Second`) or a value that holds a lock: the style guide returns existing values, constants among them, directly, and vet reports a lock returned through a variable. | `server := &Server{...}`, then `return server, nil` |
+| `returnvar` | The converse of `returnexpr`: a variable declared alone (`v := x`, `var v = x`, `var v T = x`) from a value `returnexpr` returns directly, and read only by a return later in the same block, where returning the value returns the same thing (below). | `return nil, ErrNotFound` in place of `err := ErrNotFound`, then `return nil, err` |
 
 It runs as one golangci-lint module plugin, `stmtlint`, or as a standalone vet-style
 command. Each diagnostic either carries a fix or ends with `(no automatic fix: <reason>)`,
 so whoever changes the code by hand knows what the automatic fix would have broken.
+
+### When returnvar reports
+
+`returnvar` reports a variable only when returning its value in its place can't return
+something else, so a variable kept as a snapshot stays:
+
+- A constant, `nil`, a literal, `T{}` or a function declared by name can't change, so other
+  statements may sit between the declaration and the return. A value read from a variable
+  or field needs the return right after the declaration, and the return's other operands
+  must do no work (a call or a receive), which could change it before the return reads it:
+  `v := total`, then `return v, bump(&total)`, stays.
+- A value read through a pointer (`p.n`, `*p`) can panic, so no other operand of the return
+  may compute a value, which Go may evaluate first.
+- A return whose result is an interface or type parameter holds the dynamic type of what it
+  is given, so the value's own type must be the variable's: `var n int64 = 5`, then
+  `return n` as `any`, stays, and so does a typed nil pointer returned as an `error`.
+- A name the value reads must mean the same at the return: `v := limit`, then
+  `limit := 3`, stays. When only another fix's declaration or rename changes it, the
+  finding says to run the fix again.
+- A value that holds a lock stays, since vet's copylocks reports it however it is returned,
+  and so does a return with a label, which a `goto` can run again.
+
+A comment trailing the declaration moves to the end of the return's line. A lint directive
+above the declaration or on its line, or a comment the return's line already ends with,
+leaves the finding without a fix.
 
 ### How fixes are planned
 
 A driver (golangci-lint, `stmtlint -fix`, gopls) applies each suggested fix as an
 independent edit and merges them. It doesn't check that fixes which each compile alone
 still compile together. Two fixes that each put `err := ...` in front of their statement in
-one block would redeclare `err`. So all three analyzers read one shared planner, which
+one block would redeclare `err`. So all four analyzers read one shared planner, which
 walks each file in source order and records the variables earlier fixes declare:
 
 - A statement whose fix needs a name an earlier fix declares assigns that variable
@@ -39,7 +65,10 @@ walks each file in source order and records the variables earlier fixes declare:
   both declarations.
 - A hoisted name the block declares again later (`if err := a(); ...` followed by
   `n, err := b()`) is declared at the hoist. The later declaration becomes an assignment
-  once it has nothing new left to declare.
+  once it has nothing new left to declare. When `returnvar` deletes that declaration
+  (`err := errClosed`, then `return 0, err`), it goes in the hoist's fix instead: each
+  needs the other, since without the hoist the deletion is all there is, and without the
+  deletion the declaration redeclares `err`.
 - A hoisted name must not shadow an existing declaration. In the
   header the name's scope ended with the statement; in the block it runs to the block's
   end. An outer variable whose value is dead at the statement is assigned instead.
@@ -242,8 +271,8 @@ Run `-fix` until nothing changes: a few findings are only fixable once another f
 | Setting | Where | Type | Default | Description |
 |---|---|---|---|---|
 | `disable` | golangci-lint plugin settings (`linters.settings.custom.stmtlint.settings.disable`) | list of analyzer names | `[]` | Rules to switch off. A rule that is off is neither reported nor planned, so its rewrites never ride along with another rule's fix. An unknown name fails the golangci-lint run at startup. |
-| `Rules` | Go API (`stmtlint.Analyzers(stmtlint.Rules{...})`) | struct of three `bool` | `AllRules()`: all on | The same selection for programmatic use. |
-| `-headerinit`, `-condcall`, `-returnexpr` | `stmtlint` command flags (from `multichecker`) | bool | `true` | Hides a rule's findings only. The rule's fixes are still planned with the others, so use the golangci-lint setting to switch a rule off. |
+| `Rules` | Go API (`stmtlint.Analyzers(stmtlint.Rules{...})`) | struct of four `bool` | `AllRules()`: all on | The same selection for programmatic use. |
+| `-headerinit`, `-condcall`, `-returnexpr`, `-returnvar` | `stmtlint` command flags (from `multichecker`) | bool | `true` | Hides a rule's findings only. The rule's fixes are still planned with the others, so use the golangci-lint setting to switch a rule off. |
 | `-fix`, `-diff`, `-json` | `stmtlint` command flags | bool | `false` | Apply fixes; with `-fix`, print the diff instead of writing; JSON output. |
 
 Enable the module plugin when using a binary that includes it.
@@ -262,7 +291,7 @@ linters:
 ```
 
 The diagnostic text starts with the analyzer's name (`headerinit: init clause in if
-header: ...`). `//nolint:stmtlint` suppresses all three rules on a line; an
+header: ...`). `//nolint:stmtlint` suppresses all four rules on a line; an
 `issues.exclusions.rules` entry with `text: "^condcall:"` suppresses one.
 
 ## External dependencies
@@ -281,7 +310,7 @@ doesn't raise the toolchain golangci-lint needs.
 - `stmtlint.Analyzers(rules Rules) []*analysis.Analyzer` returns one analyzer per selected
   rule, all requiring one planner analyzer (`stmtlintplan`) built for that selection. Run
   them together.
-- `stmtlint.Rules{HeaderInit, CondCall, ReturnExpr bool}`, `stmtlint.AllRules()`, and
+- `stmtlint.Rules{HeaderInit, CondCall, ReturnExpr, ReturnVar bool}`, `stmtlint.AllRules()`, and
   `(*Rules).Disable(name string) error`.
 - Package `golangci` registers the golangci-lint plugin `stmtlint` from its `init`, which
   is how golangci-lint's module plugin API finds plugins.
@@ -303,9 +332,10 @@ go run ./cmd/stmtlint -fix ./...
 
 `testdata/src/<rule>` holds one package per rule, run with only that rule selected:
 `// want` comments mark the expected diagnostics and `<file>.go.golden` is the source after
-every fix. `testdata/src/combined` runs all three rules together and covers the planner's
-grouping: chained `err` reuse, later declarations taken over, nested reuse, declines inside
-a statement whose variable is still read, moved text, and labeled statements.
+every fix. `testdata/src/combined` runs all four rules together and covers the planner's
+grouping: chained `err` reuse, later declarations taken over or deleted, nested reuse,
+declines inside a statement whose variable is still read, moved text, renamed names, split
+lines, and labeled statements.
 `TestGoldenFilesTypeCheck` type-checks every golden, since a set of fixes that are each
 right alone can still break the build together, and `TestGoldenFilesVetNoWorse` runs
 `go vet` over each package before and after its fixes and fails on any finding the fixes
@@ -329,7 +359,7 @@ Failure modes:
 | `stmtlint: -tags has no effect here` | The command line | Move the tags to `GOFLAGS=-tags=a,b`. |
 | Findings remain after `-fix` | The `(no automatic fix: ...)` reason on each | `run the fix again after that one`: rerun `-fix`. Any other reason: change it by hand. |
 | `golangci-lint --fix` applies nothing to a file and warns `Changes related to "stmtlint" are skipped` | Another linter's fix overlaps a stmtlint edit in that file | Run `--fix` again; the other linter's change goes first. |
-| golangci-lint fails at startup with `disabling rule "x": no such rule` | The plugin's `disable` setting | Use `headerinit`, `condcall` or `returnexpr`. |
+| golangci-lint fails at startup with `disabling rule "x": no such rule` | The plugin's `disable` setting | Use `headerinit`, `condcall`, `returnexpr` or `returnvar`. |
 | `analysis skipped due to errors in package` | The package doesn't type-check (generated code or embedded files missing) | Generate first, as the repository's lint target does. |
 | A fix produced code that doesn't compile, fails vet, or changed behaviour | Reproduce in `testdata/src/combined` | It is a bug: add the case with its golden (both golden tests then cover it) and fix the planner. |
 
@@ -350,6 +380,7 @@ network calls.
 | `headerinit.go` | Hoisting an init clause: how each name it declares lands in the block |
 | `condcall.go` | Finding a condition's work in evaluation order and naming it |
 | `returnexpr.go` | Naming returned operands, tuple returns, `err` and named results |
+| `returnvar.go` | Finding a variable declared only to return a value, and the conditions under which returning the value is the same |
 | `names.go` | Fresh names from functions, expressions, types, callees and fallbacks |
 | `source.go` | Source text, line placement, statement lists and the enclosing function |
 | `golangci/` | The golangci-lint module plugin |

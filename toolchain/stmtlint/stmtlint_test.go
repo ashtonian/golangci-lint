@@ -37,6 +37,7 @@ func TestAnalyzers(t *testing.T) {
 		{"condition names", Rules{CondCall: true}, "condnames"},
 		{"returnexpr", Rules{ReturnExpr: true}, "returnexpr"},
 		{"error names in a command", Rules{ReturnExpr: true}, "archiver/v2"},
+		{"returnvar", Rules{ReturnVar: true}, "returnvar"},
 		// A file the package and its test variant both hold gets one plan.
 		{"test variant", Rules{HeaderInit: true}, "variants"},
 	}
