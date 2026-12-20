@@ -25,6 +25,25 @@ env:
   TOOLCHAIN_TAG: ${{ inputs.version || (github.event_name == 'push' && github.ref_name) || 'toolchain-v0.0.0' }}
 
 jobs:
+  stmtlint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: toolchain/stmtlint
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Test the analyzers
+        run: go test -race -timeout 15m ./...
+      - name: Lint the module with itself
+        run: go run ./cmd/stmtlint ./...
+
   build:
     strategy:
       fail-fast: false
@@ -72,7 +91,7 @@ jobs:
 
   publish:
     if: github.event_name == 'push'
-    needs: build
+    needs: [stmtlint, build]
     permissions:
       contents: write
     runs-on: ubuntu-24.04

@@ -330,6 +330,10 @@ go run ./cmd/stmtlint ./...     # lint this module with itself; it must stay cle
 go run ./cmd/stmtlint -fix ./...
 ```
 
+CI runs the tests and the self-lint in the `stmtlint` job of `.github/workflows/toolchain-release.yml`
+on every pull request that touches `toolchain/`, and a toolchain release publishes only
+once that job passes.
+
 `testdata/src/<rule>` holds one package per rule, run with only that rule selected:
 `// want` comments mark the expected diagnostics and `<file>.go.golden` is the source after
 every fix. `testdata/src/combined` runs all four rules together and covers the planner's
