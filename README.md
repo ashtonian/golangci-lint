@@ -13,7 +13,7 @@ integrates with all major IDEs, and includes over a hundred linters.
 
 ## Build this fork
 
-From a checkout of this branch, run `go build ./cmd/golangci-lint`. The main module pins a patch to x/tools v0.53.0. The goimports formatter creates one discovery session per formatter instance and reuses it across files that need missing imports. Files that need no discovery skip the environment lookup. An embedding project must carry the x/tools replacement in its own main module. The release builder also uses a go-critic fork for its precompiled ruleguard files. The ordinary gocritic adapter uses the upstream checker API.
+From a checkout of this branch, run `go build ./cmd/golangci-lint`. The main module pins a patch to x/tools v0.54.0. The goimports formatter creates one discovery session per formatter instance and reuses it across files that need missing imports. Files that need no discovery skip the environment lookup. An embedding project must carry the x/tools replacement in its own main module. The release builder also uses a go-critic fork for its precompiled ruleguard files. The ordinary gocritic adapter uses the upstream checker API.
 
 When checking this checkout with `gomoddirectives` enabled, add `golang.org/x/tools` and `github.com/go-critic/go-critic` to `linters.settings.gomoddirectives.replace-allow-list` to permit these replacements.
 

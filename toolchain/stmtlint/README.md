@@ -265,7 +265,7 @@ header: ...`). `//nolint:stmtlint` suppresses all three rules on a line; an
 
 | Module | Version | Latest | Why this version |
 |---|---|---|---|
-| `golang.org/x/tools` | v0.53.0, replaced by `github.com/ashtonian/go-tools` v0.0.0-20261129000325-b7d015f825e3 | v0.53.0 | The analyzer API must match the host and standalone fixer. Build the standalone command from a checkout to apply its replacement. |
+| `golang.org/x/tools` | v0.54.0, replaced by `github.com/ashtonian/go-tools` v0.0.0-20261220221119-cf8ad4e2d037 | v0.54.0 | The analyzer API must match the host and standalone fixer. Build the standalone command from a checkout to apply its replacement. |
 | `github.com/golangci/plugin-module-register` | v0.1.2 | v0.1.2 | golangci-lint's module plugin API. |
 | `github.com/stretchr/testify` | v1.12.1 | v1.12.1 | Tests only. |
 
