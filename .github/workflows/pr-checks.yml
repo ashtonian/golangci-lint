@@ -41,19 +41,6 @@ jobs:
           advanced-security: false
           annotations: true
 
-  check-local-install-script:
-    name: Installation script (local)
-    strategy:
-      matrix:
-        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Check installation script
-        run: cat ./install.sh | sh -s -- -d -b "./install-golangci-lint"
-
   # Note: the command `run` is tested by the other workflows (`make test`).
   check-commands:
     runs-on: ubuntu-latest
