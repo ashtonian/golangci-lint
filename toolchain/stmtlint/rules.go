@@ -15,11 +15,12 @@ type Rules struct {
 	HeaderInit bool
 	CondCall   bool
 	ReturnExpr bool
+	ReturnVar  bool
 }
 
 // AllRules selects every rule.
 func AllRules() Rules {
-	rules := Rules{HeaderInit: true, CondCall: true, ReturnExpr: true}
+	rules := Rules{HeaderInit: true, CondCall: true, ReturnExpr: true, ReturnVar: true}
 	return rules
 }
 
@@ -32,9 +33,11 @@ func (r *Rules) Disable(name string) error {
 		r.CondCall = false
 	case returnExprName:
 		r.ReturnExpr = false
+	case returnVarName:
+		r.ReturnVar = false
 	default:
-		err := fmt.Errorf("disabling rule %q: no such rule; the rules are %s, %s and %s",
-			name, headerInitName, condCallName, returnExprName)
+		err := fmt.Errorf("disabling rule %q: no such rule; the rules are %s, %s, %s and %s",
+			name, headerInitName, condCallName, returnExprName, returnVarName)
 		return err
 	}
 	return nil
@@ -48,6 +51,8 @@ func (r Rules) enabled(which rule) bool {
 		return r.CondCall
 	case ruleReturnExpr:
 		return r.ReturnExpr
+	case ruleReturnVar:
+		return r.ReturnVar
 	}
 	return false
 }
@@ -73,6 +78,7 @@ const (
 	ruleHeaderInit rule = iota
 	ruleCondCall
 	ruleReturnExpr
+	ruleReturnVar
 	ruleCount
 )
 
@@ -80,6 +86,7 @@ const (
 	headerInitName = "headerinit"
 	condCallName   = "condcall"
 	returnExprName = "returnexpr"
+	returnVarName  = "returnvar"
 	plannerName    = "stmtlintplan"
 
 	docURL = "https://github.com/ashtonian/golangci-lint/tree/main/toolchain/stmtlint"
@@ -98,6 +105,10 @@ const (
 		"variable on its own line, then return the variable. A name, a field read, the " +
 		"variable a name points to (*p), a basic literal, nil or an empty composite literal " +
 		"(T{}) is returned directly."
+	returnVarDoc = "report variables declared only to return an existing value\n\n" +
+		"Return a name, a field read, the variable a name points to (*p), a constant, nil, a " +
+		"literal or an empty composite literal (T{}) directly: `return nil, ErrNotFound`, " +
+		"not `err := ErrNotFound`, then `return nil, err`."
 	plannerDoc = "plan the stmtlint fixes together\n\n" +
 		"Plans every selected rule's fixes for a package in one pass, so fixes that declare " +
 		"or assign the same variable are combined into one fix instead of colliding."
@@ -111,6 +122,8 @@ func (which rule) name() string {
 		return condCallName
 	case ruleReturnExpr:
 		return returnExprName
+	case ruleReturnVar:
+		return returnVarName
 	}
 	return ""
 }
@@ -123,6 +136,8 @@ func (which rule) doc() string {
 		return condCallDoc
 	case ruleReturnExpr:
 		return returnExprDoc
+	case ruleReturnVar:
+		return returnVarDoc
 	}
 	return ""
 }

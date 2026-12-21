@@ -151,10 +151,9 @@ require (
 	go.augendre.info/fatcontext v0.10.1
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/exp v0.0.0-20250620022241-b7579e27df2b
-	golang.org/x/mod v0.43.0
+	golang.org/x/mod v0.44.0
 	golang.org/x/sync v0.25.0
-	golang.org/x/sys v0.50.0
-	golang.org/x/tools v0.53.0
+	golang.org/x/sys v0.51.0
 	honnef.co/go/tools v0.8.2
 	mvdan.cc/gofumpt v0.12.0
 	mvdan.cc/unparam v0.0.0-20260823230713-2fa3d841b0c8
@@ -233,6 +232,7 @@ require (
 	go.uber.org/zap v1.27.0 // indirect
 	golang.org/x/exp/typeparams v0.0.0-20260811152304-ee035b5b010f // indirect
 	golang.org/x/text v0.43.0 // indirect
+	golang.org/x/tools v0.54.0
 	golang.org/x/tools/go/packages/packagestest v0.1.1-deprecated // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/ini.v1 v1.67.0 // indirect
@@ -240,6 +240,6 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-replace golang.org/x/tools v0.53.0 => github.com/ashtonian/go-tools v0.0.0-20261129000325-b7d015f825e3
+replace golang.org/x/tools v0.54.0 => github.com/ashtonian/go-tools v0.0.0-20261220221119-cf8ad4e2d037
 
 replace github.com/go-critic/go-critic v0.15.0 => github.com/ashtonian/go-critic v0.15.1-0.20261129083615-f891fc61fadc

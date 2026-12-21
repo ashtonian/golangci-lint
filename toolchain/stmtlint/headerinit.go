@@ -161,7 +161,7 @@ func (fp *filePlanner) bindInit(d *draft, s site, cur inspector.Cursor, assign *
 // reading of the same thing whose value is dead (pickReread), which the clause then
 // assigns.
 func (fp *filePlanner) renameInit(d *draft, s site, cur inspector.Cursor, assign *ast.AssignStmt, i int, name *initName) string {
-	candidates := initNameCandidates(fp.info, assign, i, name.inner)
+	candidates := initNameCandidates(fp.info, fp.pkg, assign, i, name.inner)
 	single := len(assign.Lhs) == 1 && len(assign.Rhs) == 1
 	innerObservable := fp.index.observable(name.inner)
 	if !single || innerObservable {
@@ -334,8 +334,8 @@ func (n initName) renamed(blocked string) initName {
 // initNameCandidates are the names to try for the i-th name an init clause declares when
 // its own can't move with it: for an error, its call's (readFileErr); otherwise what its
 // value reads, the function it calls and its receiver, its own name qualified by what the
-// clause reads (ownNames), and its type.
-func initNameCandidates(info *types.Info, assign *ast.AssignStmt, i int, v *types.Var) []string {
+// clause reads (ownNames), and its type. pkg is the package being analysed.
+func initNameCandidates(info *types.Info, pkg *types.Package, assign *ast.AssignStmt, i int, v *types.Var) []string {
 	t := v.Type()
 	paired := len(assign.Rhs) == len(assign.Lhs)
 	value := assign.Rhs[0]
@@ -344,7 +344,7 @@ func initNameCandidates(info *types.Info, assign *ast.AssignStmt, i int, v *type
 	}
 	var candidates []string
 	if isError(t) {
-		fromCall := errorNames(info, value)
+		fromCall := errorNames(info, pkg, value)
 		candidates = append(candidates, fromCall...)
 	}
 	if paired || i == 0 {

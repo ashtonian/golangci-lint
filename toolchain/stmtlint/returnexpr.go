@@ -681,7 +681,7 @@ func (fp *filePlanner) errTarget(d *draft, s site, exprType types.Type) (target,
 // deleteErr an earlier call declared is assigned again once its value is dead.
 func (fp *filePlanner) callErrName(d *draft, s site, cur inspector.Cursor, expr ast.Expr) (target, bool) {
 	var none target
-	candidates := errorNames(fp.info, expr)
+	candidates := errorNames(fp.info, fp.pkg, expr)
 	if len(candidates) == 0 {
 		return none, false
 	}

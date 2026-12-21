@@ -131,7 +131,7 @@ func pick(n int) int { return n }
 // The renamed variable sits in the condition work, which moves with the new name, and in a
 // nested clause, which the next run moves.
 func renameWithWork(b *bounded) string {
-	got := "label"
+	got := "label"                                  // want "variable declared only to return an existing value"
 	if got := b.Bound(); got > 0 && pick(got) > 1 { // want "init clause in if header" "call in if condition"
 		if v := pick(got); v > 2 { // want "init clause in if header"
 			return "high"
@@ -145,7 +145,7 @@ func renameWithWork(b *bounded) string {
 // rename, got is the function's string, which a nested got would hide, so the nested clause
 // takes a name of its own too.
 func renameThenNested(b *bounded) string {
-	got := "label"
+	got := "label"                 // want "variable declared only to return an existing value"
 	if got := b.Bound(); got > 0 { // want "init clause in if header"
 		if got := b.Bound() + 1; got > 1 { // want "init clause in if header"
 			return "high"
@@ -177,3 +177,52 @@ func parseEach(fields []string) ([]int, error) {
 	}
 	return out, nil
 }
+
+// A constant's variable goes while the call beside it moves to a line of its own, and a
+// local's goes beside an operand that only computes.
+func constantBesideCall() (int, error) {
+	// want +1 "variable declared only to return an existing value"
+	n := 5
+	return n, a() // want "return of a call result"
+}
+
+func localBesideComputed(total, extra int) (int, int) {
+	// want +1 "variable declared only to return an existing value"
+	v := total
+	return v, total + extra // want "return of a computed value"
+}
+
+// The hoisted err takes the later declaration's name, so the later declaration would
+// become an assignment; it goes instead, in the same fix.
+func mergedDecl() (int, error) {
+	if err := a(); err != nil { // want "init clause in if header"
+		return 0, err
+	}
+	err := errX // want "variable declared only to return an existing value"
+	return 0, err
+}
+
+// The hoisted got is renamed, so the value's text would read the outer got.
+func renamedValue(b *bounded) int {
+	got := 1                       // want "variable declared only to return an existing value"
+	if got := b.Bound(); got > 0 { // want "init clause in if header"
+		v := got // want "variable declared only to return an existing value: return the value directly \\(no automatic fix: another fix declares or renames a name it reads; run the fix again after that one\\)"
+		return v
+	}
+	return got
+}
+
+func movedReturn() int {
+	if pick(func() int { // want "call in if condition"
+		n := size() + 1
+		v := n // want "variable declared only to return an existing value: return the value directly \\(no automatic fix: it sits inside code another fix moves; run the fix again after that one\\)"
+		return v
+	}()) > 0 {
+		return 1
+	}
+	return 0
+}
+
+func splitLine() (int, int) { n := 5; return size(), n } // want "return of a call result" "variable declared only to return an existing value: return the value directly \\(no automatic fix: it shares its line with a block another fix splits onto lines; run the fix again after that one\\)"
+
+func unreachable() int { n := 5; return n; return size() } // want "variable declared only to return an existing value: return the value directly \\(no automatic fix: the statement shares its line with other code\\)" "return of a call result"
