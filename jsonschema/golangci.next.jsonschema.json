@@ -753,7 +753,6 @@
         "mapsloop",
         "minmax",
         "newexpr",
-        "omitzero",
         "plusbuild",
         "rangeint",
         "reflecttypeassert",
@@ -1398,6 +1397,11 @@
             },
             "default-case-required": {
               "description": "Switch statement requires default case even if exhaustive.",
+              "type": "boolean",
+              "default": false
+            },
+            "nil-case-required": {
+              "description": "Type switches must include a nil case to be exhaustive.",
               "type": "boolean",
               "default": false
             },

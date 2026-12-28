@@ -44,10 +44,11 @@ require (
 	github.com/bombsimon/wsl/v4 v4.7.0
 	github.com/bombsimon/wsl/v5 v5.9.0
 	github.com/breml/bidichk v0.3.4
-	github.com/breml/errchkjson v0.4.2
+	github.com/breml/errchkjson v0.5.0
 	github.com/butuzov/ireturn v0.4.1
 	github.com/butuzov/mirror v1.3.3
 	github.com/catenacyber/perfsprint v0.10.1
+	github.com/ccoveille/usebacktick v0.3.0
 	github.com/charithe/durationcheck v0.0.11
 	github.com/ckaznocha/intrange v0.3.1
 	github.com/curioswitch/go-reassign v0.3.0
@@ -58,7 +59,7 @@ require (
 	github.com/fzipp/gocyclo v0.6.0
 	github.com/ghostiam/protogetter v1.0.2
 	github.com/go-critic/go-critic v0.15.0
-	github.com/go-viper/mapstructure/v2 v2.5.0
+	github.com/go-viper/mapstructure/v2 v2.6.0
 	github.com/go-xmlfmt/xmlfmt v1.1.3
 	github.com/godoc-lint/godoc-lint v0.11.4
 	github.com/gofrs/flock v0.13.2
@@ -84,17 +85,17 @@ require (
 	github.com/kisielk/errcheck v1.30.0
 	github.com/kkHAIKE/contextcheck v1.1.6
 	github.com/kulti/thelper v0.7.1
-	github.com/kunwardeep/paralleltest v1.0.16
+	github.com/kunwardeep/paralleltest v1.1.0
 	github.com/lasiar/canonicalheader v1.1.3
 	github.com/ldez/exptostd v0.4.5
 	github.com/ldez/gomoddirectives v0.10.0
 	github.com/ldez/grignotin v0.10.1
 	github.com/ldez/tagliatelle v0.8.0
-	github.com/ldez/usetesting v0.5.0
+	github.com/ldez/usetesting v0.5.1
 	github.com/leonklingele/grouper v1.1.2
 	github.com/macabu/inamedparam v0.2.0
 	github.com/manuelarte/embeddedstructfieldcheck v0.4.0
-	github.com/manuelarte/funcorder v0.6.0
+	github.com/manuelarte/funcorder v0.6.1
 	github.com/maratori/testableexamples v1.0.1
 	github.com/maratori/testpackage v1.1.2
 	github.com/matoous/godox v1.1.0
@@ -103,9 +104,9 @@ require (
 	github.com/mitchellh/go-homedir v1.1.0
 	github.com/moricho/tparallel v0.3.2
 	github.com/nakabonne/nestif v0.3.1
-	github.com/nishanths/exhaustive v0.17.1
-	github.com/nishanths/predeclared v0.3.1
-	github.com/nunnatsa/ginkgolinter v0.24.0
+	github.com/nishanths/exhaustive v0.18.0
+	github.com/nishanths/predeclared v0.4.0
+	github.com/nunnatsa/ginkgolinter v0.25.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/quasilyte/go-ruleguard v0.4.5
 	github.com/quasilyte/go-ruleguard/dsl v0.3.23
@@ -119,11 +120,11 @@ require (
 	github.com/sashamelentyev/interfacebloat v1.1.0
 	github.com/sashamelentyev/usestdlibvars v1.29.0
 	github.com/securego/gosec/v2 v2.30.0
-	github.com/shirou/gopsutil/v4 v4.26.10
+	github.com/shirou/gopsutil/v4 v4.26.11
 	github.com/sirupsen/logrus v1.10.2
 	github.com/sivchari/containedctx v1.0.3
 	github.com/sonatard/noctx v0.5.1
-	github.com/sourcegraph/go-diff v0.10.0
+	github.com/sourcegraph/go-diff v0.14.1
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/spf13/viper v1.12.0
@@ -131,7 +132,7 @@ require (
 	github.com/stbenjam/no-sprintf-host-port v0.3.1
 	github.com/stretchr/testify v1.12.1
 	github.com/tetafro/godot v1.5.6
-	github.com/timakin/bodyclose v0.0.0-20260723120731-857993a2939c
+	github.com/timakin/bodyclose v0.0.0-20261107224203-8bb60b19bea4
 	github.com/timonwong/loggercheck v0.13.1
 	github.com/tomarrell/wrapcheck/v2 v2.13.0
 	github.com/tommy-muehle/go-mnd/v2 v2.5.1
@@ -154,9 +155,10 @@ require (
 	golang.org/x/mod v0.44.0
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.51.0
+	golang.org/x/tools v0.54.0
 	honnef.co/go/tools v0.8.2
 	mvdan.cc/gofumpt v0.12.0
-	mvdan.cc/unparam v0.0.0-20260823230713-2fa3d841b0c8
+	mvdan.cc/unparam v0.0.0-20261102141913-394cd0a56cd5
 )
 
 require (
@@ -177,7 +179,7 @@ require (
 	github.com/dave/dst v0.28.0 // indirect
 	github.com/dlclark/regexp2 v1.12.0 // indirect
 	github.com/dlclark/regexp2/v2 v2.2.1 // indirect
-	github.com/ebitengine/purego v0.11.2 // indirect
+	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/ettle/strcase v0.2.0 // indirect
 	github.com/fatih/structtag v1.2.0 // indirect
 	github.com/fsnotify/fsnotify v1.9.0 // indirect
@@ -209,7 +211,7 @@ require (
 	github.com/mitchellh/mapstructure v1.5.0 // indirect
 	github.com/muesli/cancelreader v0.2.2 // indirect
 	github.com/pelletier/go-toml v1.9.5 // indirect
-	github.com/power-devops/perfstat v0.0.0-20260805114148-88456608a4f6 // indirect
+	github.com/power-devops/perfstat v0.0.0-20260916203055-22a1a467d9f0 // indirect
 	github.com/prometheus/client_golang v1.12.1 // indirect
 	github.com/prometheus/client_model v0.2.0 // indirect
 	github.com/prometheus/common v0.32.1 // indirect
@@ -232,7 +234,6 @@ require (
 	go.uber.org/zap v1.27.0 // indirect
 	golang.org/x/exp/typeparams v0.0.0-20260811152304-ee035b5b010f // indirect
 	golang.org/x/text v0.43.0 // indirect
-	golang.org/x/tools v0.54.0
 	golang.org/x/tools/go/packages/packagestest v0.1.1-deprecated // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	gopkg.in/ini.v1 v1.67.0 // indirect
