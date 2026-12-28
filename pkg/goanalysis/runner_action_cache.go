@@ -61,33 +61,9 @@ func (act *action) loadCacheFacts(reset bool) bool {
 		act.packageFacts = make(map[packageFactKey]*factValue)
 	}
 
-	if !act.loadPersistedFacts() {
-		return false
-	}
-
 	// The cache only stores the facts a package produces about its own objects.
-	// The facts a package re-exports from its dependencies (see exportedFrom) are not persisted,
-	// to avoid duplicating them in every cache entry (which grows quadratically with the import graph).
-	// Instead, we rebuild them in memory here by inheriting from the dependencies,
-	// exactly like analyze() does for packages analyzed from source.
-	// This is safe because every dependency is fully analyzed (from cache or source) before this package is loaded,
-	// so their facts are already available.
-	act.inheritFactsFromDeps()
-
-	return true
-}
-
-// inheritFactsFromDeps rebuilds, in memory,
-// the facts re-exported from this action's dependencies (vertical edges: same analyzer, different package),
-// mirroring the inheritance performed by analyze() for packages analyzed from source.
-func (act *action) inheritFactsFromDeps() {
-	for _, dep := range act.Deps {
-		if dep.Package == act.Package || dep.Analyzer != act.Analyzer {
-			continue
-		}
-
-		inheritFacts(act, dep)
-	}
+	// The facts about the dependencies are read from the actions of the dependencies (see runner_facts.go).
+	return act.loadPersistedFacts()
 }
 
 func (act *action) persistFactsToCache() error {
@@ -98,11 +74,9 @@ func (act *action) persistFactsToCache() error {
 	}
 
 	// Persist only the facts this package produces about its own objects.
-	//
-	// Facts about objects from other packages (inherited through this package's export data) are intentionally NOT persisted:
+	// An action only holds facts about its own package (see runner_facts.go),
+	// the checks below are a safeguard: the facts about other packages must not be persisted,
 	// doing so duplicates them in every cache entry along the import graph and makes the cache grow quadratically.
-	// When a package is restored from the cache,
-	// those re-exported facts are rebuilt in memory by inheriting from its dependencies (see inheritFactsFromDeps).
 
 	_, cutoff := act.runner.factInputs[analyzer]
 	var record storedFacts
@@ -146,13 +120,19 @@ func (act *action) persistFactsToCache() error {
 
 	act.hashExportedFacts()
 	record.ExportHash = act.factHash
-	err := act.runner.pkgCache.Put(act.Package, act.factKey.mode, act.factKey.subkey+"/facts-v3", record)
+	record.TransitHash = act.transitHash
+	err := act.runner.pkgCache.Put(act.Package, act.factKey.mode, act.factKey.subkey+factsRecordSuffix, record)
 	return err
 }
 
+// factsRecordSuffix versions storedFacts: a record holds hashes computed by hashExportedFacts,
+// and hashes computed by different rules must not meet.
+const factsRecordSuffix = "/facts-v4"
+
 type storedFacts struct {
 	Facts       []Fact
-	ExportHash  string // keyed by the inputs that produced the complete outgoing fact set
+	ExportHash  string // the factHash of the action, valid for the inputs the record is keyed by
+	TransitHash string // the transitHash of the action
 	NeedsSource bool   // an observable object has no export path
 }
 
@@ -207,36 +187,75 @@ func factDigest(pkgID, path string, value analysis.Fact) string {
 	return digest
 }
 
-// Hash the same set inheritFacts exposes to an importer, including re-exports.
-// An empty fact set has the same identity regardless of the import graph shape.
+// factSet identifies a set of facts by the digests of its members.
+type factSet struct {
+	members []string
+	unknown bool // a member has no digest, so the set has no identity
+}
+
+func (s *factSet) add(kind, digest string) {
+	if digest == "" {
+		s.unknown = true
+		return
+	}
+	s.members = append(s.members, kind+" "+digest)
+}
+
+// hash returns the identity of the set, or "" when a member has no digest.
+func (s *factSet) hash() string {
+	if s.unknown {
+		return ""
+	}
+	slices.Sort(s.members)
+	hash := sha256.New()
+	for _, member := range s.members {
+		_, _ = fmt.Fprintln(hash, member)
+	}
+	digest := hex.EncodeToString(hash.Sum(nil))
+	return digest
+}
+
+var noFactsHash = new(factSet).hash()
+
+// hashExportedFacts identifies the facts the dependents of the package can read.
+// An action holds the facts of its own package only (see runner_facts.go), so each kind of reader gets a hash:
+//   - transitHash covers the facts of the package that an indirect dependent reads;
+//   - factHash covers what an importer reads through the package:
+//     the facts of the package, and the facts of each of its dependencies that an indirect dependent reads.
+//
+// Both apply objectFactVisible, the rule the lookups apply.
+// They identify sets of facts: a dependency without facts contributes nothing,
+// so an import added or removed below the package changes them only when it changes what can be read.
 func (act *action) hashExportedFacts() {
 	_, needed := act.runner.factInputs[act.Analyzer]
 	if !needed {
 		return
 	}
-	act.factHash = ""
-	var digests []string
+
+	var direct, transit factSet
 	for key, fact := range act.objectFacts {
-		if !exportedFrom(key.obj, act.Package.Types) {
-			continue
+		if objectFactVisible(key.obj, true) {
+			direct.add("fact", fact.digest)
 		}
-		if fact.digest == "" {
-			return
+		if objectFactVisible(key.obj, false) {
+			transit.add("fact", fact.digest)
 		}
-		digests = append(digests, fact.digest)
 	}
 	for _, fact := range act.packageFacts {
-		if fact.digest == "" {
-			return
+		direct.add("fact", fact.digest)
+		transit.add("fact", fact.digest)
+	}
+	act.transitHash = transit.hash()
+
+	act.forEachDepFactProducer(func(producer *action, _ bool) {
+		if producer.Package.PkgPath == unsafePkgName {
+			return // never analyzed: it has no facts, and no hash
 		}
-		digests = append(digests, fact.digest)
-	}
-	slices.Sort(digests)
-	hash := sha256.New()
-	for _, digest := range digests {
-		_, _ = io.WriteString(hash, digest)
-	}
-	act.factHash = hex.EncodeToString(hash.Sum(nil))
+		if producer.transitHash != noFactsHash {
+			direct.add("dependency", producer.transitHash)
+		}
+	})
+	act.factHash = direct.hash()
 }
 
 func (act *action) loadPersistedFacts() bool {
@@ -245,7 +264,7 @@ func (act *action) loadPersistedFacts() bool {
 	}
 	var record storedFacts
 
-	err := act.runner.pkgCache.Get(act.Package, act.factKey.mode, act.factKey.subkey+"/facts-v3", &record)
+	err := act.runner.pkgCache.Get(act.Package, act.factKey.mode, act.factKey.subkey+factsRecordSuffix, &record)
 	if err != nil {
 		if !errors.Is(err, cache.ErrMissing) && !errors.Is(err, io.EOF) {
 			act.runner.log.Warnf("Failed to get persisted facts: %s", err)
@@ -288,5 +307,6 @@ func (act *action) loadPersistedFacts() bool {
 	}
 
 	act.factHash = record.ExportHash
+	act.transitHash = record.TransitHash
 	return true
 }

@@ -126,6 +126,7 @@ linters:
     - unparam
     - unqueryvet
     - unused
+    - usebacktick
     - usestdlibvars
     - usetesting
     - varnamelen
@@ -244,6 +245,7 @@ linters:
     - unparam
     - unqueryvet
     - unused
+    - usebacktick
     - usestdlibvars
     - usetesting
     - varnamelen
@@ -541,6 +543,10 @@ linters:
       # Switch statement requires default case even if exhaustive.
       # Default: false
       default-case-required: true
+      # Type switches must include a nil case to be exhaustive.
+      # Related to `typeswitch` check.
+      # Default: false
+      nil-case-required: true
       # Only consider enumerated constants declared using iota.
       # Default: false
       only-iota-constants: true
@@ -852,8 +858,8 @@ linters:
       # Disable all checks.
       # Default: false
       disable-all: true
-      # Which checks should be enabled in addition to default checks; can't be combined with 'disabled-checks'.
-      # By default, list of stable checks is used (https://go-critic.com/overview#checks-overview):
+      # Which checks should be enabled in addition to default checks (or at all, if disable-all is true).
+      # The default checks are gocritic's stable checks (https://go-critic.com/overview#checks-overview):
       #   appendAssign, argOrder, assignOp, badCall, badCond, captLocal, caseOrder, codegenComment, commentFormatting,
       #   defaultCaseOrder, deprecatedComment, dupArg, dupBranchBody, dupCase, dupSubExpr, elseif, exitAfterDefer,
       #   flagDeref, flagName, ifElseChain, mapKey, newDeref, offBy1, regexpMust, singleCaseSwitch, sloppyLen,
@@ -1188,7 +1194,7 @@ linters:
       # Enable all checks.
       # Default: false
       enable-all: true
-      # Which checks should be disabled; can't be combined with 'enabled-checks'.
+      # Which checks should be disabled.
       # Default: []
       disabled-checks:
         - appendAssign
@@ -2362,8 +2368,6 @@ linters:
         - minmax
         # Simplify code by using go1.26's new(expr).
         - newexpr
-        # Suggest replacing omitempty with omitzero for struct fields.
-        - omitzero
         # Remove obsolete //+build comments.
         - plusbuild
         # Replace 3-clause for loops with for-range over integers.
