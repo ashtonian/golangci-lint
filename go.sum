@@ -102,8 +102,8 @@ github.com/ashanbrown/forbidigo/v2 v2.3.1 h1:KAZijvQ7zeIBKbhikT4jCm0TLYXC4u78bTi
 github.com/ashanbrown/forbidigo/v2 v2.3.1/go.mod h1:2QDkLTzU6TV937eFROamXrW92M3paehdae4HCDCOZCM=
 github.com/ashanbrown/makezero/v2 v2.2.1 h1:A7uU8dgB1PA9aelTxHMfHIQ8Qev8AB3JLxJUBUsejqM=
 github.com/ashanbrown/makezero/v2 v2.2.1/go.mod h1:aEGT/9q3S8DHeE57C88z2a6xydvgx8J5hgXIGWgo0MY=
-github.com/ashtonian/go-critic v0.15.1-0.20261129083615-f891fc61fadc h1:OBrPYl8KPXpclTDZ3vVAEW99mhHQeJbaMfucfqbZmF8=
-github.com/ashtonian/go-critic v0.15.1-0.20261129083615-f891fc61fadc/go.mod h1:0Zhat4Iqxs+yrktz1hazkkgvCePhDZo2WLi2ayPXFRU=
+github.com/ashtonian/go-critic v0.15.1-0.20261229182346-a4fed36bc08d h1:KZOAW5/j+N2CxbssW31xvV11eOJsXUiFHa87pMtSHzY=
+github.com/ashtonian/go-critic v0.15.1-0.20261229182346-a4fed36bc08d/go.mod h1:0Zhat4Iqxs+yrktz1hazkkgvCePhDZo2WLi2ayPXFRU=
 github.com/ashtonian/go-tools v0.0.0-20261220221119-cf8ad4e2d037 h1:aByI9/zdGsaf756xCa1+s74XEIsozy7NZBAbJFDnYAo=
 github.com/ashtonian/go-tools v0.0.0-20261220221119-cf8ad4e2d037/go.mod h1:yM00D0osYal/XCryfZXls84vNTsvWhi1iUF433evBo8=
 github.com/beorn7/perks v0.0.0-20180321164747-3a771d992973/go.mod h1:Dwedo/Wpr24TaqPxmxbtue+5NUziq4I4S80YR8gNf3Q=
