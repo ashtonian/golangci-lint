@@ -12,3 +12,12 @@ func errorPrefix(m dsl.Matcher) {
 		Where(m["msg"].Text.Matches(`(?i)^"(failed|unable|could not|cannot|error)\b`)).
 		Report(`error strings name the operation, not the failure ("loading config: ...")`)
 }
+
+// testProcessDeadline rejects a child process whose only bound is its test's
+// context. That context ends when the test does, so a command that hangs holds
+// the test until the test binary's own timeout.
+func testProcessDeadline(m dsl.Matcher) {
+	m.Match(`exec.CommandContext($t.Context(), $*_)`).
+		Where(m["t"].Type.Implements(`testing.TB`)).
+		Report(`a test's context has no deadline of its own: give the command one that has`)
+}
