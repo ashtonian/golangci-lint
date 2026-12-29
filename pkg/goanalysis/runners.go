@@ -78,6 +78,9 @@ func runAnalyzers(cfg runAnalyzersConfig, lintCtx *linter.Context, inputKey stri
 		issues = append(issues, entry.cached.reported...)
 		issues = append(issues, entry.fresh.reported...)
 	}
+	if len(errs) == 0 {
+		batch.cache.save(pkgs, batch.found, batch.entries, lintCtx)
+	}
 
 	// The first report on a line wins when uniq-by-line is enabled. Keep
 	// reporter output ahead of analysis diagnostics, including on partial hits.
@@ -106,6 +109,8 @@ type linterBatch struct {
 	factInputs map[*analysis.Analyzer][]*analysis.Analyzer
 	entries    map[string]*linterEntry
 	roots      analysisRoots
+	cache      *batchCache
+	found      map[*packages.Package]batchIssues
 }
 
 func loadLinterBatch(linters []*Linter, pkgs []*packages.Package, lintCtx *linter.Context, keys map[*Linter]resultKey) linterBatch {
@@ -114,13 +119,15 @@ func loadLinterBatch(linters []*Linter, pkgs []*packages.Package, lintCtx *linte
 		requests:   make(map[*packages.Package][]*issueRequest),
 		factInputs: make(map[*analysis.Analyzer][]*analysis.Analyzer),
 		roots:      analysisRoots{packages: make(map[*analysis.Analyzer][]*packages.Package)},
+		cache:      newBatchCache(linters, keys),
 	}
+	batch.found = batch.cache.load(pkgs, lintCtx)
 	safe := exportSafeAnalyzers(linters)
 	for _, l := range linters {
 		entry := &linterEntry{requests: make(map[*packages.Package]*issueRequest)}
 		batch.entries[l.Name()] = entry
 		if l.UsesIssuesCache() && keys[l].subkey != "" {
-			entry.cached, entry.exactHits = loadIssuesFromCache(pkgs, lintCtx, keys[l])
+			entry.cached, entry.exactHits = loadIssuesFromCache(pkgs, lintCtx, keys[l], l.Name(), batch.found)
 			entry.hits = maps.Clone(entry.exactHits)
 		}
 		eligible := l.exportInputs && keys[l].subkey != "" && l.UsesIssuesCache()

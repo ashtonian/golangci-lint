@@ -17,99 +17,62 @@ func saveIssuesToCache(allPkgs []*packages.Package, pkgsFromCache map[*packages.
 	issues linterIssues, lintCtx *linter.Context, key resultKey, requests map[*packages.Package]*issueRequest,
 ) {
 	startedAt := time.Now()
-	perPkgIssues := make(map[*packages.Package][]EncodingIssue)
-	add := func(items []*result.Issue, reported bool) {
-		for _, issue := range items {
-			pkg := issue.Pkg
-			if pkg != nil {
-				perPkgIssues[pkg] = append(perPkgIssues[pkg], encodeIssue(issue, reported))
-			}
-		}
-	}
-	add(issues.reported, true)
-	add(issues.diagnostics, false)
+	perPkgIssues := encodeIssues(issues)
 	for _, request := range requests {
 		if request.hit {
-			add(request.issues.reported, true)
-			add(request.issues.diagnostics, false)
+			for pkg, items := range encodeIssues(request.issues) {
+				perPkgIssues[pkg] = append(perPkgIssues[pkg], items...)
+			}
 		}
 	}
 
 	var savedIssuesCount int64
 
-	workerCount := runtime.GOMAXPROCS(-1)
-	var wg sync.WaitGroup
-
-	pkgCh := make(chan *packages.Package, len(allPkgs))
-	for range workerCount {
-		wg.Go(func() {
-			for pkg := range pkgCh {
-				pkgIssues := perPkgIssues[pkg]
-				atomic.AddInt64(&savedIssuesCount, int64(len(pkgIssues)))
-				request := requests[pkg]
-				if request != nil && request.key != "" && !request.hit {
-					err := lintCtx.PkgCache.Put(pkg, cache.HashModeNeedOnlySelf, request.key, pkgIssues)
-					if err != nil {
-						lintCtx.Log.Infof("Saving %s issues by import inputs: %s", pkg, err)
-					}
-				}
-				err := lintCtx.PkgCache.Put(pkg, key.mode, key.subkey, pkgIssues)
-				if err != nil {
-					lintCtx.Log.Infof("Failed to save package %s issues (%d) to cache: %s", pkg, len(pkgIssues), err)
-				} else {
-					issuesCacheDebugf("Saved package %s issues (%d) to cache", pkg, len(pkgIssues))
-				}
-			}
-		})
-	}
-
-	for _, pkg := range allPkgs {
+	forEachPackage(allPkgs, func(_ int, pkg *packages.Package) {
 		if pkgsFromCache[pkg] {
-			continue
+			return
 		}
-
-		pkgCh <- pkg
-	}
-	close(pkgCh)
-	wg.Wait()
+		pkgIssues := perPkgIssues[pkg]
+		atomic.AddInt64(&savedIssuesCount, int64(len(pkgIssues)))
+		request := requests[pkg]
+		if request != nil && request.key != "" && !request.hit {
+			err := lintCtx.PkgCache.Put(pkg, cache.HashModeNeedOnlySelf, request.key, pkgIssues)
+			if err != nil {
+				lintCtx.Log.Infof("Saving %s issues by import inputs: %s", pkg, err)
+			}
+		}
+		err := lintCtx.PkgCache.Put(pkg, key.mode, key.subkey, pkgIssues)
+		if err != nil {
+			lintCtx.Log.Infof("Failed to save package %s issues (%d) to cache: %s", pkg, len(pkgIssues), err)
+		} else {
+			issuesCacheDebugf("Saved package %s issues (%d) to cache", pkg, len(pkgIssues))
+		}
+	})
 
 	issuesCacheDebugf("Saved %d issues from %d packages to cache in %s", savedIssuesCount, len(allPkgs), time.Since(startedAt))
 }
 
+// loadIssuesFromCache returns the issues of one linter, from the found entries of all linters or from its own.
 func loadIssuesFromCache(pkgs []*packages.Package, lintCtx *linter.Context,
-	key resultKey,
+	key resultKey, name string, found map[*packages.Package]batchIssues,
 ) (issuesFromCache linterIssues, pkgsFromCache map[*packages.Package]bool) {
 	type cacheRes struct {
 		issues  linterIssues
 		loadErr error
 	}
-	pkgToCacheRes := make(map[*packages.Package]*cacheRes, len(pkgs))
-	for _, pkg := range pkgs {
-		pkgToCacheRes[pkg] = &cacheRes{}
-	}
+	results := make([]cacheRes, len(pkgs))
 
-	workerCount := runtime.GOMAXPROCS(-1)
-	var wg sync.WaitGroup
-
-	pkgCh := make(chan *packages.Package, len(pkgs))
-	for range workerCount {
-		wg.Go(func() {
-			for pkg := range pkgCh {
-				cacheRes := pkgToCacheRes[pkg]
-				cacheRes.issues, cacheRes.loadErr = loadPackageIssues(lintCtx.PkgCache, pkg, key)
-			}
-		})
-	}
-
-	for _, pkg := range pkgs {
-		pkgCh <- pkg
-	}
-	close(pkgCh)
-	wg.Wait()
+	forEachPackage(pkgs, func(i int, pkg *packages.Package) {
+		if all, ok := found[pkg]; ok {
+			results[i].issues = all[name]
+			return
+		}
+		results[i].issues, results[i].loadErr = loadPackageIssues(lintCtx.PkgCache, pkg, key)
+	})
 
 	pkgsFromCache = map[*packages.Package]bool{}
-	for _, pkg := range pkgs {
-		cacheRes := pkgToCacheRes[pkg]
+	for i, pkg := range pkgs {
+		cacheRes := results[i]
 		if pkg.IllTyped || len(pkg.Errors) != 0 {
 			issuesCacheDebugf("Skipping cached issues for ill-typed package %s", pkg)
 			continue
@@ -129,13 +92,37 @@ func loadIssuesFromCache(pkgs []*packages.Package, lintCtx *linter.Context,
 }
 
 func loadPackageIssues(c *cache.Cache, pkg *packages.Package, key resultKey) (linterIssues, error) {
-	var pkgIssues []*EncodingIssue
+	var pkgIssues []EncodingIssue
 	err := c.Get(pkg, key.mode, key.subkey, &pkgIssues)
 	if err != nil {
 		return linterIssues{}, err
 	}
+	issues := decodeIssues(pkg, pkgIssues)
+	return issues, nil
+}
+
+// forEachPackage calls do for every package, on as many goroutines as can run at once.
+func forEachPackage(pkgs []*packages.Package, do func(i int, pkg *packages.Package)) {
+	var wg sync.WaitGroup
+	indexes := make(chan int, len(pkgs))
+	for range runtime.GOMAXPROCS(-1) {
+		wg.Go(func() {
+			for i := range indexes {
+				do(i, pkgs[i])
+			}
+		})
+	}
+	for i := range pkgs {
+		indexes <- i
+	}
+	close(indexes)
+	wg.Wait()
+}
+
+func decodeIssues(pkg *packages.Package, pkgIssues []EncodingIssue) linterIssues {
 	var issues linterIssues
-	for _, issue := range pkgIssues {
+	for i := range pkgIssues {
+		issue := &pkgIssues[i]
 		decoded := &result.Issue{
 			FromLinter:           issue.FromLinter,
 			Text:                 issue.Text,
@@ -153,7 +140,22 @@ func loadPackageIssues(c *cache.Cache, pkg *packages.Package, key resultKey) (li
 			issues.diagnostics = append(issues.diagnostics, decoded)
 		}
 	}
-	return issues, nil
+	return issues
+}
+
+func encodeIssues(issues linterIssues) map[*packages.Package][]EncodingIssue {
+	encoded := make(map[*packages.Package][]EncodingIssue)
+	add := func(items []*result.Issue, reported bool) {
+		for _, issue := range items {
+			pkg := issue.Pkg
+			if pkg != nil {
+				encoded[pkg] = append(encoded[pkg], encodeIssue(issue, reported))
+			}
+		}
+	}
+	add(issues.reported, true)
+	add(issues.diagnostics, false)
+	return encoded
 }
 
 func encodeIssue(issue *result.Issue, reported bool) EncodingIssue {

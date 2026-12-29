@@ -243,4 +243,4 @@ require (
 
 replace golang.org/x/tools v0.54.0 => github.com/ashtonian/go-tools v0.0.0-20261220221119-cf8ad4e2d037
 
-replace github.com/go-critic/go-critic v0.15.0 => github.com/ashtonian/go-critic v0.15.1-0.20261129083615-f891fc61fadc
+replace github.com/go-critic/go-critic v0.15.0 => github.com/ashtonian/go-critic v0.15.1-0.20261229182346-a4fed36bc08d
