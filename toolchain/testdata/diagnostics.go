@@ -102,6 +102,12 @@ func childOfBenchmark(b *testing.B) error {
 	return err
 }
 
+func childOfFuzz(f *testing.F) error {
+	cmd := exec.CommandContext(f.Context(), "true") // F
+	err := cmd.Run()
+	return err
+}
+
 func childOfHelper(tb testing.TB) error {
 	cmd := exec.CommandContext(tb.Context(), "true") // F
 	err := cmd.Run()
