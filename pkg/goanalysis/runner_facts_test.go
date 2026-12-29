@@ -262,13 +262,30 @@ func (c *objectCollector) addNamed(t types.Type) {
 // The facts of a package are keyed either by the sources of all its dependencies,
 // or by the export data and the fact hashes of its imports (early cutoff):
 // an analyzer must see the same facts with both.
+// TestMain gives the package its own cache directory.
+// The directory is resolved once per process, so it must outlive every test.
+func TestMain(m *testing.M) {
+	cacheDir, err := os.MkdirTemp("", "golangci-lint-cache-")
+	if err != nil {
+		panic(err)
+	}
+
+	err = os.Setenv("GOLANGCI_LINT_CACHE", cacheDir)
+	if err != nil {
+		panic(err)
+	}
+
+	code := m.Run()
+
+	err = os.RemoveAll(cacheDir)
+	if err != nil {
+		panic(err)
+	}
+
+	os.Exit(code)
+}
+
 func Test_runner_facts(t *testing.T) {
-	// The cache directory is resolved once per process: it must outlive every subtest.
-	cacheDir, err := os.MkdirTemp(t.TempDir(), "golangci-lint-cache-")
-	require.NoError(t, err)
-
-	t.Setenv("GOLANGCI_LINT_CACHE", cacheDir)
-
 	tests := []struct {
 		name   string
 		cutoff bool
@@ -384,24 +401,7 @@ func runVisibleFactsWithRunner(
 ) map[string][]string {
 	t.Helper()
 
-	// Same mode as the package loader of golangci-lint for go/analysis linters with types information.
-	cfg := &packages.Config{
-		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedModule |
-			packages.NeedImports | packages.NeedDeps | packages.NeedExportFile | packages.NeedTypesSizes,
-		Dir: dir,
-	}
-
-	pkgs, err := packages.Load(cfg, patterns...)
-	require.NoError(t, err)
-	require.Zero(t, packages.PrintErrors(pkgs))
-
-	loadGuard := load.NewGuard()
-	fset := token.NewFileSet()
-
-	packages.Visit(pkgs, nil, func(pkg *packages.Package) {
-		pkg.Fset = fset
-		loadGuard.AddMutexForPkg(pkg)
-	})
+	pkgs, loadGuard := loadTestPackages(t, dir, patterns)
 
 	log := logutils.NewStderrLog(logutils.DebugKeyGoAnalysis)
 	sw := timeutils.NewStopwatch("test", log)
@@ -434,6 +434,31 @@ func runVisibleFactsWithRunner(
 	}
 
 	return reported
+}
+
+func loadTestPackages(t *testing.T, dir string, patterns []string) ([]*packages.Package, *load.Guard) {
+	t.Helper()
+
+	// Same mode as the package loader of golangci-lint for go/analysis linters with types information.
+	cfg := &packages.Config{
+		Mode: packages.NeedName | packages.NeedFiles | packages.NeedCompiledGoFiles | packages.NeedModule |
+			packages.NeedImports | packages.NeedDeps | packages.NeedExportFile | packages.NeedTypesSizes,
+		Dir: dir,
+	}
+
+	pkgs, err := packages.Load(cfg, patterns...)
+	require.NoError(t, err)
+	require.Zero(t, packages.PrintErrors(pkgs))
+
+	loadGuard := load.NewGuard()
+	fset := token.NewFileSet()
+
+	packages.Visit(pkgs, nil, func(pkg *packages.Package) {
+		pkg.Fset = fset
+		loadGuard.AddMutexForPkg(pkg)
+	})
+
+	return pkgs, loadGuard
 }
 
 // writeFactsTestFiles writes the test module in dir.
