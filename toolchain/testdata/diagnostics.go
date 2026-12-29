@@ -2,8 +2,12 @@
 package sample
 
 import (
+	"context"
 	"errors"
+	"net/http"
+	"os/exec"
 	"strconv"
+	"testing"
 	"time"
 )
 
@@ -85,3 +89,35 @@ func r8(t T) (int, error) { return t.A, errMissing }
 func load() error { return errors.New("failed to load config") } // F S
 
 func loadNamed() error { return errors.New("loading config") } // S
+
+func childOfTest(t *testing.T) error {
+	cmd := exec.CommandContext(t.Context(), "true") // F
+	err := cmd.Run()
+	return err
+}
+
+func childOfBenchmark(b *testing.B) error {
+	cmd := exec.CommandContext(b.Context(), "true") // F
+	err := cmd.Run()
+	return err
+}
+
+func childOfHelper(tb testing.TB) error {
+	cmd := exec.CommandContext(tb.Context(), "true") // F
+	err := cmd.Run()
+	return err
+}
+
+func childWithDeadline(t *testing.T) error {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "true")
+	err := cmd.Run()
+	return err
+}
+
+func childOfRequest(r *http.Request) error {
+	cmd := exec.CommandContext(r.Context(), "true")
+	err := cmd.Run()
+	return err
+}
